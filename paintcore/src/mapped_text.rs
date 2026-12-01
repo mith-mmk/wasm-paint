@@ -351,6 +351,38 @@ impl PlacedText<'_> {
         Ok(caret)
     }
 }
+
+/// Draws positioned ruby and emphasis marks from a [`fontcore::AnnotatedLineLayout`]
+/// translated by `(origin_x, origin_y)`.
+pub fn draw_annotated_line_layout(
+    screen: &mut dyn Screen,
+    annotated: &fontcore::AnnotatedLineLayout,
+    origin_x: f32,
+    origin_y: f32,
+    ruby_color: u32,
+    emphasis_color: u32,
+) -> Result<(), Error> {
+    finite(origin_x, origin_y)?;
+    for ruby in annotated.rubies() {
+        let x = origin_x + ruby.origin_x();
+        let y = origin_y + ruby.origin_y();
+        finite(x, y)?;
+        let run: GlyphRun = ruby.glyph_run().clone().into();
+        path::draw_glyphs(screen, &run, x, y, ruby_color)
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
+    }
+    for emphasis in annotated.emphases() {
+        for placement in emphasis.placements() {
+            let x = origin_x + placement.origin_x();
+            let y = origin_y + placement.origin_y();
+            finite(x, y)?;
+            let run: GlyphRun = placement.glyph_run().clone().into();
+            path::draw_glyphs(screen, &run, x, y, emphasis_color)
+                .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
+        }
+    }
+    Ok(())
+}
 fn finite(x: f32, y: f32) -> Result<(), Error> {
     if x.is_finite() && y.is_finite() {
         Ok(())

@@ -436,6 +436,7 @@ impl From<fontcore::GlyphFlow> for GlyphFlow {
         match flow {
             fontcore::GlyphFlow::Horizontal => Self::Horizontal,
             fontcore::GlyphFlow::Vertical => Self::Vertical,
+            _ => Self::Horizontal,
         }
     }
 }
@@ -485,6 +486,7 @@ impl From<fontcore::GlyphPaint> for GlyphPaint {
             fontcore::GlyphPaint::CurrentColor => Self::CurrentColor,
             fontcore::GlyphPaint::LinearGradient(gradient) => Self::LinearGradient(gradient.into()),
             fontcore::GlyphPaint::RadialGradient(gradient) => Self::RadialGradient(gradient.into()),
+            _ => Self::CurrentColor,
         }
     }
 }
@@ -506,6 +508,7 @@ impl From<fontcore::GlyphGradientSpread> for GradientSpread {
             fontcore::GlyphGradientSpread::Pad => Self::Pad,
             fontcore::GlyphGradientSpread::Repeat => Self::Repeat,
             fontcore::GlyphGradientSpread::Reflect => Self::Reflect,
+            _ => Self::Pad,
         }
     }
 }
@@ -516,6 +519,7 @@ impl From<fontcore::GlyphGradientUnits> for GradientUnits {
         match units {
             fontcore::GlyphGradientUnits::ObjectBoundingBox => Self::ObjectBoundingBox,
             fontcore::GlyphGradientUnits::UserSpaceOnUse => Self::UserSpaceOnUse,
+            _ => Self::ObjectBoundingBox,
         }
     }
 }
@@ -570,6 +574,7 @@ impl From<fontcore::PathPaintMode> for PathPaintMode {
         match mode {
             fontcore::PathPaintMode::Fill => Self::Fill,
             fontcore::PathPaintMode::Stroke => Self::Stroke,
+            _ => Self::Fill,
         }
     }
 }
@@ -604,6 +609,7 @@ impl From<fontcore::RasterGlyphSource> for RasterGlyphSource {
                 height,
                 data,
             },
+            _ => Self::Encoded(Vec::new()),
         }
     }
 }
@@ -646,6 +652,16 @@ impl From<fontcore::GlyphLayer> for GlyphLayer {
             fontcore::GlyphLayer::Raster(raster) => Self::Raster(raster.into()),
             #[cfg(feature = "svg-font")]
             fontcore::GlyphLayer::Svg(svg) => Self::Svg(svg.into()),
+            _ => Self::Path(PathGlyphLayer {
+                commands: Vec::new(),
+                clip_commands: Vec::new(),
+                paint: GlyphPaint::CurrentColor,
+                paint_mode: PathPaintMode::Fill,
+                fill_rule: FillRule::NonZero,
+                stroke_width: 0.0,
+                offset_x: 0.0,
+                offset_y: 0.0,
+            }),
         }
     }
 }
