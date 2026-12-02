@@ -652,6 +652,8 @@ impl From<fontcore::GlyphLayer> for GlyphLayer {
             fontcore::GlyphLayer::Raster(raster) => Self::Raster(raster.into()),
             #[cfg(feature = "svg-font")]
             fontcore::GlyphLayer::Svg(svg) => Self::Svg(svg.into()),
+            // Intentional no-op fallback for `#[non_exhaustive]` forward compatibility
+            // or feature unification where `fontcore/svg-fonts` is enabled without `paintcore/svg-font`.
             _ => Self::Path(PathGlyphLayer {
                 commands: Vec::new(),
                 clip_commands: Vec::new(),
@@ -2185,7 +2187,7 @@ pub struct SvgRenderTransform {
 }
 
 #[cfg(feature = "svg-font")]
-fn prepare_svg_glyph(
+pub(crate) fn prepare_svg_glyph(
     glyph: &PositionedGlyph,
     transform: Option<SvgRenderTransform>,
 ) -> Result<Option<Vec<crate::svg_render::SvgPreparedNode>>, Error> {
