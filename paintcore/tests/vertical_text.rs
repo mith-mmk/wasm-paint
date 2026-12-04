@@ -166,7 +166,7 @@ fn restricted_layouts_preserve_errors_and_reject_unsupported_color_layers() {
         ] {
             let error = result.err().expect("single-line restriction");
             assert_eq!(
-                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                error.downcast_ref::<fontcore::FontError>().unwrap().kind(),
                 ErrorKind::InvalidInput
             );
         }
@@ -180,7 +180,7 @@ fn restricted_layouts_preserve_errors_and_reject_unsupported_color_layers() {
     ] {
         let error = result.err().expect("unsupported color layer");
         assert_eq!(
-            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            error.downcast_ref::<fontcore::FontError>().unwrap().kind(),
             ErrorKind::Unsupported
         );
     }

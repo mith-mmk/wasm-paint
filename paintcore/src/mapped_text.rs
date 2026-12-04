@@ -351,6 +351,68 @@ impl PlacedText<'_> {
         Ok(caret)
     }
 }
+
+/// Draws positioned ruby and emphasis marks from a [`fontcore::AnnotatedLineLayout`]
+/// translated by `(origin_x, origin_y)`.
+pub fn draw_annotated_line_layout(
+    screen: &mut dyn Screen,
+    annotated: &fontcore::AnnotatedLineLayout,
+    origin_x: f32,
+    origin_y: f32,
+    ruby_color: u32,
+    emphasis_color: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    finite(origin_x, origin_y)?;
+    let mut prepared: Vec<(GlyphRun, f32, f32, u32)> = Vec::with_capacity(
+        annotated.rubies().len()
+            + annotated
+                .emphases()
+                .iter()
+                .map(|e| e.placements().len())
+                .sum::<usize>(),
+    );
+    let mut collect_run = |glyph_run: &fontcore::GlyphRun,
+                           rel_x: f32,
+                           rel_y: f32,
+                           color: u32|
+     -> Result<(), Box<dyn std::error::Error>> {
+        let x = origin_x + rel_x;
+        let y = origin_y + rel_y;
+        finite(x, y)?;
+        let run: GlyphRun = glyph_run.clone().into();
+        for glyph in &run.glyphs {
+            finite(x + glyph.x, y + glyph.y)?;
+            #[cfg(feature = "svg-font")]
+            path::prepare_svg_glyph(glyph, None)?;
+        }
+        prepared.push((run, x, y, color));
+        Ok(())
+    };
+
+    for ruby in annotated.rubies() {
+        collect_run(
+            ruby.glyph_run(),
+            ruby.origin_x(),
+            ruby.origin_y(),
+            ruby_color,
+        )?;
+    }
+    for emphasis in annotated.emphases() {
+        for placement in emphasis.placements() {
+            collect_run(
+                placement.glyph_run(),
+                placement.origin_x(),
+                placement.origin_y(),
+                emphasis_color,
+            )?;
+        }
+    }
+
+    for (run, x, y, color) in &prepared {
+        path::draw_glyphs(screen, run, *x, *y, *color)?;
+    }
+    Ok(())
+}
 fn finite(x: f32, y: f32) -> Result<(), Error> {
     if x.is_finite() && y.is_finite() {
         Ok(())

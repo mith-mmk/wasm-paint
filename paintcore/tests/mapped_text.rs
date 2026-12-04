@@ -353,3 +353,109 @@ fn wrapped_and_hard_lines_work_with_family_and_composite_in_paintcore() {
         .iter()
         .any(|p| p[3] > 0));
 }
+
+#[test]
+fn draw_annotated_line_layout_translates_colors_and_rejects_non_finite_without_partial_draw() {
+    let face = load_font_from_buffer(include_bytes!("fixtures/vertical-metrics.ttf")).unwrap();
+    let engine = face.engine().with_font_size(24.0).with_line_height(36.0);
+    let ruby_engine = face.engine().with_font_size(12.0);
+    let text = "AB";
+    let wrapped =
+        fontcore::WrappedLineLayout::shape(&engine, text, 200.0, WrapMode::WordOrGrapheme).unwrap();
+    let annotated = fontcore::AnnotatedLineLayout::layout(
+        &wrapped,
+        &ruby_engine,
+        &[fontcore::RubyAnnotation {
+            base_range: 0..1,
+            reading: "A".to_string(),
+        }],
+        &[fontcore::EmphasisMark {
+            range: 1..2,
+            mark: 'B',
+        }],
+        fontcore::RubyLayoutOptions::default(),
+    )
+    .unwrap();
+
+    let ox = 24.0;
+    let oy = 60.0;
+    let ruby_color = 0xffdc_2626u32;
+    let emphasis_color = 0xff05_9669u32;
+
+    let mut actual = Layer::tmp(160, 120);
+    paintcore::mapped_text::draw_annotated_line_layout(
+        &mut actual,
+        &annotated,
+        ox,
+        oy,
+        ruby_color,
+        emphasis_color,
+    )
+    .unwrap();
+
+    let mut expected = Layer::tmp(160, 120);
+    for ruby in annotated.rubies() {
+        let run: GlyphRun = ruby.glyph_run().clone().into();
+        draw_glyphs(
+            &mut expected,
+            &run,
+            ox + ruby.origin_x(),
+            oy + ruby.origin_y(),
+            ruby_color,
+        )
+        .unwrap();
+    }
+    for emphasis in annotated.emphases() {
+        for placement in emphasis.placements() {
+            let run: GlyphRun = placement.glyph_run().clone().into();
+            draw_glyphs(
+                &mut expected,
+                &run,
+                ox + placement.origin_x(),
+                oy + placement.origin_y(),
+                emphasis_color,
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(actual.buffer(), expected.buffer());
+    // Both ruby and emphasis colors must appear in the rendered output.
+    assert!(actual
+        .buffer()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|px| px[3] > 0 && px[0] > px[2]));
+    assert!(actual
+        .buffer()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|px| px[3] > 0 && px[1] > px[0]));
+
+    // Non-finite coordinates must fail before any pixel is drawn.
+    for (bad_x, bad_y) in [
+        (f32::NAN, 0.0),
+        (0.0, f32::NAN),
+        (f32::INFINITY, 0.0),
+        (0.0, f32::NEG_INFINITY),
+    ] {
+        let mut screen = Layer::tmp(160, 120);
+        screen.buffer_mut().fill(42);
+        let err = paintcore::mapped_text::draw_annotated_line_layout(
+            &mut screen,
+            &annotated,
+            bad_x,
+            bad_y,
+            ruby_color,
+            emphasis_color,
+        )
+        .err()
+        .expect("non-finite or overflowing coordinates must fail");
+        assert_eq!(
+            err.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(screen.buffer().iter().all(|&b| b == 42));
+    }
+}

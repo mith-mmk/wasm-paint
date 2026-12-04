@@ -43,7 +43,7 @@ fn unsupported_svg_in_loaded_text_does_not_paint_an_earlier_glyph() {
     )
     .err()
     .expect("the unsupported filter must fail");
-    let error = error.downcast_ref::<std::io::Error>().unwrap();
+    let error = error.downcast_ref::<fontcore::FontError>().unwrap();
     assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     assert!(screen.buffer().iter().all(|&byte| byte == 42));
 }
