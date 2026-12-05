@@ -4,9 +4,9 @@ use paintcore::canvas::Screen;
 use paintcore::composite::DrawOptions;
 use paintcore::layer::Layer;
 use paintcore::paint::{
-    fill_paint_rect, Color, ColorStop, GradientInterpolation, LinearGradient, Paint, PaintBounds,
-    PaintTransform, PaintUnits, Pattern, PatternImage, RadialGradient, SamplingMode, SpreadMode,
-    SweepGradient, TileMode,
+    Color, ColorStop, GradientInterpolation, LinearGradient, Paint, PaintBounds, PaintTransform,
+    PaintUnits, Pattern, PatternImage, RadialGradient, SamplingMode, SpreadMode, SweepGradient,
+    TileMode, fill_paint_rect,
 };
 
 fn stops() -> Vec<ColorStop> {

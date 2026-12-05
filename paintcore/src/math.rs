@@ -1,7 +1,7 @@
 #[cfg(feature = "font")]
 use crate::canvas::Screen;
 #[cfg(feature = "font")]
-use crate::path::{draw_text_with_options, FontOptions, GlyphRun};
+use crate::path::{FontOptions, GlyphRun, draw_text_with_options};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MathScript {

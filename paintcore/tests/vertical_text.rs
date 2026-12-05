@@ -132,12 +132,14 @@ fn mixed_vertical_preserves_centering_kerning_marks_and_pixels() {
     let run = layout_text_vertical_mixed_ltr("漢AV漢", &engine).unwrap();
     assert_eq!((run.glyphs[1].x, run.glyphs[1].y), (-30.0, 100.0));
     assert_eq!((run.glyphs[3].x, run.glyphs[3].y), (0.0, 253.0));
-    assert!(rendered(&run)
-        .buffer()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|p| p[3] != 0));
+    assert!(
+        rendered(&run)
+            .buffer()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] != 0)
+    );
 }
 
 #[test]

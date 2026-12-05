@@ -1,6 +1,6 @@
 use paintcore::affine::{Affine, InterpolationAlgorithm};
 use paintcore::canvas::Screen;
-use paintcore::image_compat::{load_from_memory, ImageFormat, RgbaImage};
+use paintcore::image_compat::{ImageFormat, RgbaImage, load_from_memory};
 use paintcore::layer::Layer;
 
 fn source() -> RgbaImage {
@@ -156,16 +156,22 @@ fn resize_exact_matches_existing_resize_for_each_sampler_and_uniform_scale() {
 #[test]
 fn resize_rejects_empty_and_signed_coordinate_overflow_before_allocation() {
     let image = source();
-    assert!(image
-        .resize_exact(0, 2, InterpolationAlgorithm::Bilinear)
-        .is_err());
-    assert!(image
-        .resize_exact(u32::MAX, 1, InterpolationAlgorithm::Bilinear)
-        .is_err());
+    assert!(
+        image
+            .resize_exact(0, 2, InterpolationAlgorithm::Bilinear)
+            .is_err()
+    );
+    assert!(
+        image
+            .resize_exact(u32::MAX, 1, InterpolationAlgorithm::Bilinear)
+            .is_err()
+    );
     let empty = RgbaImage::new(0, 0).unwrap();
-    assert!(empty
-        .resize_exact(2, 2, InterpolationAlgorithm::Bilinear)
-        .is_err());
+    assert!(
+        empty
+            .resize_exact(2, 2, InterpolationAlgorithm::Bilinear)
+            .is_err()
+    );
 }
 
 #[test]
@@ -183,9 +189,11 @@ fn resize_rejects_invalid_custom_sampling_parameters() {
         let error = image.resize_exact(1, 1, algorithm).err().unwrap();
         assert!(error.downcast_ref::<wml2::error::ImgError>().is_some());
     }
-    assert!(image
-        .resize_exact(1, 1, InterpolationAlgorithm::Lanczos(Some(3)))
-        .is_ok());
+    assert!(
+        image
+            .resize_exact(1, 1, InterpolationAlgorithm::Lanczos(Some(3)))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -211,12 +219,14 @@ fn processing_does_not_copy_stale_source_metadata() {
     assert!(decoded.image.metadata().is_some());
     assert!(decoded.image.grayscale().unwrap().metadata().is_none());
     assert!(decoded.image.brighten(1).unwrap().metadata().is_none());
-    assert!(decoded
-        .image
-        .resize_exact(1, 1, InterpolationAlgorithm::Bilinear)
-        .unwrap()
-        .metadata()
-        .is_none());
+    assert!(
+        decoded
+            .image
+            .resize_exact(1, 1, InterpolationAlgorithm::Bilinear)
+            .unwrap()
+            .metadata()
+            .is_none()
+    );
 }
 
 #[test]

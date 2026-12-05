@@ -111,22 +111,14 @@ pub fn line_antialias(
     let ddy = dy.abs();
 
     let step_x = if ddx > ddy {
-        if x0 < x1 {
-            1.0
-        } else {
-            -1.0
-        }
+        if x0 < x1 { 1.0 } else { -1.0 }
     } else if y0 < y1 {
         dx / dy
     } else {
         -dx / dy
     };
     let step_y = if ddx <= ddy {
-        if y0 < y1 {
-            1.0
-        } else {
-            -1.0
-        }
+        if y0 < y1 { 1.0 } else { -1.0 }
     } else if x0 < x1 {
         dy / dx
     } else {

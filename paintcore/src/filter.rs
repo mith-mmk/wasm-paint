@@ -160,7 +160,7 @@ impl Kernel {
         Ok(Kernel::from(size, size, matrix, true))
     }
 
-    pub fn avarage_kernel(size: usize) -> Result<Self, Error> {
+    pub fn average_kernel(size: usize) -> Result<Self, Error> {
         check_kernel_size(size)?;
         let matrix = vec![vec![1.0; size]; size];
         Ok(Kernel::from(size, size, matrix, false))
@@ -611,20 +611,12 @@ enum Ranking {
 
 #[inline]
 fn min_pixel(a: (f32, u8, u8, u8), b: (f32, u8, u8, u8)) -> (f32, u8, u8, u8) {
-    if a.0 < b.0 {
-        a
-    } else {
-        b
-    }
+    if a.0 < b.0 { a } else { b }
 }
 
 #[inline]
 fn max_pixel(a: (f32, u8, u8, u8), b: (f32, u8, u8, u8)) -> (f32, u8, u8, u8) {
-    if a.0 > b.0 {
-        a
-    } else {
-        b
-    }
+    if a.0 > b.0 { a } else { b }
 }
 
 fn ranking_with_size(
@@ -1083,7 +1075,7 @@ fn _filter(
             let matrix = [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]];
             lum_filter(src, dest, &Kernel::new(matrix))
         }
-        FilterType::Average => rgb_filter(src, dest, &Kernel::avarage_kernel(size)?),
+        FilterType::Average => rgb_filter(src, dest, &Kernel::average_kernel(size)?),
         FilterType::Smooth => {
             let matrix = [[1.0, 1.0, 1.0], [1.0, 4.0, 1.0], [1.0, 1.0, 1.0]];
             lum_filter(src, dest, &Kernel::new(matrix))

@@ -148,7 +148,7 @@ fn huge_empty_shapes_never_calculate_an_invalid_pixel_offset() {
 
 #[test]
 fn crop_drops_source_metadata() {
-    use paintcore::image_compat::{load_from_memory, ImageFormat};
+    use paintcore::image_compat::{ImageFormat, load_from_memory};
     let encoded = source().encode_to_vec(ImageFormat::Png).unwrap();
     let decoded = load_from_memory(&encoded).unwrap();
     assert!(decoded.image.metadata().is_some());

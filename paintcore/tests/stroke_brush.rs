@@ -455,7 +455,9 @@ fn brush_tip_constructors_and_nonfinite_samples_are_safe() {
         BrushSettings::default(),
         1,
     );
-    assert!(stroke
-        .push_sample(StrokeSample::new(f32::NAN, 0.0, 1.0, 0.0))
-        .is_empty());
+    assert!(
+        stroke
+            .push_sample(StrokeSample::new(f32::NAN, 0.0, 1.0, 0.0))
+            .is_empty()
+    );
 }

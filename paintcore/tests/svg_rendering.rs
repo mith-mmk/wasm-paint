@@ -48,8 +48,8 @@ fn raw_svg_replaces_approximation_in_both_layer_orders() {
 }
 #[test]
 fn smooth_relative_cubics_match_expanded_absolute_commands() {
-    let a="<svg viewBox='0 0 16 16'><path fill='#ff0000' d='M2 8c0-4 4-4 6 0s6 4 6 0L14 14H2Z'/></svg>";
-    let b="<svg viewBox='0 0 16 16'><path fill='#ff0000' d='M2 8C2 4 6 4 8 8C10 12 14 12 14 8L14 14L2 14Z'/></svg>";
+    let a = "<svg viewBox='0 0 16 16'><path fill='#ff0000' d='M2 8c0-4 4-4 6 0s6 4 6 0L14 14H2Z'/></svg>";
+    let b = "<svg viewBox='0 0 16 16'><path fill='#ff0000' d='M2 8C2 4 6 4 8 8C10 12 14 12 14 8L14 14L2 14Z'/></svg>";
     assert_eq!(render(vec![svg(a)]), render(vec![svg(b)]));
 }
 #[test]
@@ -61,26 +61,30 @@ fn malformed_and_external_svg_leave_destination_unchanged() {
     ] {
         let mut canvas = Layer::tmp(20, 20);
         let before = canvas.buffer().to_vec();
-        assert!(draw_glyph(
-            &mut canvas,
-            &PositionedGlyph::new(Glyph::new(vec![svg(doc)]), 0., 0.),
-            0.,
-            0.,
-            0xff000000
-        )
-        .is_err());
+        assert!(
+            draw_glyph(
+                &mut canvas,
+                &PositionedGlyph::new(Glyph::new(vec![svg(doc)]), 0., 0.),
+                0.,
+                0.,
+                0xff000000
+            )
+            .is_err()
+        );
         assert_eq!(before, canvas.buffer());
-        assert!(draw_svg_document(
-            &mut canvas,
-            doc,
-            SvgRenderTransform {
-                viewport_units_to_pixels: [1., 0., 0., 1., 0., 0.]
-            },
-            0.,
-            0.,
-            0xff000000
-        )
-        .is_err());
+        assert!(
+            draw_svg_document(
+                &mut canvas,
+                doc,
+                SvgRenderTransform {
+                    viewport_units_to_pixels: [1., 0., 0., 1., 0., 0.]
+                },
+                0.,
+                0.,
+                0xff000000
+            )
+            .is_err()
+        );
         assert_eq!(before, canvas.buffer());
     }
 }
@@ -125,8 +129,8 @@ fn explicit_transform_includes_origin_exactly_once() {
 
 #[test]
 fn root_viewport_is_resolved_before_explicit_transform() {
-    let a="<svg width='16' height='16' viewBox='4 4 8 8'><path fill='#00ff00' d='M4 4H8V8H4Z'/></svg>";
-    let b="<svg width='16' height='16' viewBox='0 0 16 16'><path fill='#00ff00' d='M0 0H8V8H0Z'/></svg>";
+    let a = "<svg width='16' height='16' viewBox='4 4 8 8'><path fill='#00ff00' d='M4 4H8V8H4Z'/></svg>";
+    let b = "<svg width='16' height='16' viewBox='0 0 16 16'><path fill='#00ff00' d='M0 0H8V8H0Z'/></svg>";
     assert_eq!(render(vec![svg(a)]), render(vec![svg(b)]));
 }
 
@@ -152,7 +156,7 @@ fn screen_offset_moves_gradient_and_geometry_together() {
 
 #[test]
 fn stroke_cap_is_not_lost_in_private_svg_adapter() {
-    let round="<svg viewBox='0 0 16 16'><line x1='4' y1='8' x2='12' y2='8' stroke='red' stroke-width='4' stroke-linecap='round'/></svg>";
+    let round = "<svg viewBox='0 0 16 16'><line x1='4' y1='8' x2='12' y2='8' stroke='red' stroke-width='4' stroke-linecap='round'/></svg>";
     let butt = round.replace("round", "butt");
     let a = render(vec![svg(round)]);
     let b = render(vec![svg(&butt)]);
@@ -221,13 +225,13 @@ fn nonzero_short_linear_gradient_fails_before_drawing() {
 
 #[test]
 fn svg_gradient_zero_alpha_is_not_legacy_rgb_shorthand() {
-    let doc="<svg viewBox='0 0 16 16'><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='16' y2='0'><stop offset='0' stop-color='#ffff00' stop-opacity='0'/><stop offset='1' stop-color='#ffff00' stop-opacity='0'/></linearGradient><rect width='16' height='16' fill='url(#g)'/></svg>";
+    let doc = "<svg viewBox='0 0 16 16'><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='16' y2='0'><stop offset='0' stop-color='#ffff00' stop-opacity='0'/><stop offset='1' stop-color='#ffff00' stop-opacity='0'/></linearGradient><rect width='16' height='16' fill='url(#g)'/></svg>";
     assert!(render(vec![svg(doc)]).chunks_exact(4).all(|p| p[3] == 0));
 }
 
 #[test]
 fn local_use_clip_and_screen_offset_mask_the_shape() {
-    let doc="<svg viewBox='0 0 16 16'><defs><path id='p' d='M0 0H8V16H0Z'/></defs><clipPath id='c'><use href='#p'/></clipPath><rect width='16' height='16' fill='red' clip-path='url(#c)'/></svg>";
+    let doc = "<svg viewBox='0 0 16 16'><defs><path id='p' d='M0 0H8V16H0Z'/></defs><clipPath id='c'><use href='#p'/></clipPath><rect width='16' height='16' fill='red' clip-path='url(#c)'/></svg>";
     let mut canvas = Layer::tmp(30, 30);
     draw_svg_document(
         &mut canvas,
@@ -251,7 +255,7 @@ fn leaf_and_group_opacity_are_applied_once() {
         "<svg viewBox='0 0 16 16'><rect width='16' height='16' fill='red' opacity='.5'/></svg>";
     let pixels = render(vec![svg(doc)]);
     assert!((127..=128).contains(&pixels[(8 * 20 + 8) * 4 + 3]));
-    let group="<svg viewBox='0 0 16 16'><g opacity='.5'><rect width='16' height='16'/><rect width='16' height='16'/></g></svg>";
+    let group = "<svg viewBox='0 0 16 16'><g opacity='.5'><rect width='16' height='16'/><rect width='16' height='16'/></g></svg>";
     let mut canvas = Layer::tmp(20, 20);
     draw_svg_document(
         &mut canvas,
@@ -269,7 +273,7 @@ fn leaf_and_group_opacity_are_applied_once() {
 
 #[test]
 fn inherited_clip_is_not_transformed_again_by_child() {
-    let doc="<svg viewBox='0 0 32 16'><defs><clipPath id='c'><rect width='8' height='16'/></clipPath></defs><g transform='translate(4)' clip-path='url(#c)'><rect transform='translate(4)' width='16' height='16' fill='red'/></g></svg>";
+    let doc = "<svg viewBox='0 0 32 16'><defs><clipPath id='c'><rect width='8' height='16'/></clipPath></defs><g transform='translate(4)' clip-path='url(#c)'><rect transform='translate(4)' width='16' height='16' fill='red'/></g></svg>";
     let mut canvas = Layer::tmp(32, 16);
     draw_svg_document(
         &mut canvas,
@@ -288,7 +292,7 @@ fn inherited_clip_is_not_transformed_again_by_child() {
 
 #[test]
 fn overlapping_group_children_composite_once_over_backdrop() {
-    let doc="<svg viewBox='0 0 16 16'><rect width='16' height='16' fill='blue'/><g opacity='.5'><rect width='12' height='16' fill='red'/><rect x='4' width='12' height='16' fill='red'/></g></svg>";
+    let doc = "<svg viewBox='0 0 16 16'><rect width='16' height='16' fill='blue'/><g opacity='.5'><rect width='12' height='16' fill='red'/><rect x='4' width='12' height='16' fill='red'/></g></svg>";
     let pixels = render(vec![svg(doc)]);
     let left = &pixels[(8 * 20 + 2) * 4..][..4];
     let overlap = &pixels[(8 * 20 + 8) * 4..][..4];
@@ -320,27 +324,29 @@ fn group_budget_failure_does_not_draw_an_earlier_glyph() {
     );
     let second = PositionedGlyph::new(Glyph::new(vec![svg(&document)]), 0., 0.);
     let mut canvas = Layer::tmp(20, 20);
-    assert!(draw_glyphs_with_svg_transforms(
-        &mut canvas,
-        &GlyphRun::new(vec![first, second]),
-        &[
-            None,
-            Some(SvgRenderTransform {
-                viewport_units_to_pixels: [1., 0., 0., 1., 0., 0.]
-            })
-        ],
-        0.,
-        0.,
-        0xffff0000
-    )
-    .is_err());
+    assert!(
+        draw_glyphs_with_svg_transforms(
+            &mut canvas,
+            &GlyphRun::new(vec![first, second]),
+            &[
+                None,
+                Some(SvgRenderTransform {
+                    viewport_units_to_pixels: [1., 0., 0., 1., 0., 0.]
+                })
+            ],
+            0.,
+            0.,
+            0xffff0000
+        )
+        .is_err()
+    );
     assert!(canvas.buffer().iter().all(|v| *v == 0));
 }
 
 #[test]
 fn local_use_style_and_translation_match_expanded_svg() {
-    let reference="<svg viewBox='0 0 16 16'><g fill='red' transform='translate(2 3)'><rect width='4' height='4'/><rect x='4' width='4' height='4' fill='blue'/></g></svg>";
-    let used="<svg viewBox='0 0 16 16'><defs><g id='pair'><rect width='4' height='4'/><rect x='4' width='4' height='4' fill='blue'/></g></defs><use href='#pair' x='2' y='3' fill='red'/></svg>";
+    let reference = "<svg viewBox='0 0 16 16'><g fill='red' transform='translate(2 3)'><rect width='4' height='4'/><rect x='4' width='4' height='4' fill='blue'/></g></svg>";
+    let used = "<svg viewBox='0 0 16 16'><defs><g id='pair'><rect width='4' height='4'/><rect x='4' width='4' height='4' fill='blue'/></g></defs><use href='#pair' x='2' y='3' fill='red'/></svg>";
     assert_eq!(render(vec![svg(reference)]), render(vec![svg(used)]));
 }
 
@@ -376,7 +382,7 @@ fn isolated_surface_limit_is_checked_before_screen_access() {
             panic!("unexpected screen mutation")
         }
     }
-    let doc="<svg viewBox='0 0 16 16'><g opacity='.5'><rect width='8' height='16'/><rect x='4' width='8' height='16'/></g></svg>";
+    let doc = "<svg viewBox='0 0 16 16'><g opacity='.5'><rect width='8' height='16'/><rect x='4' width='8' height='16'/></g></svg>";
     let error = draw_svg_document(
         &mut DimensionsOnly,
         doc,

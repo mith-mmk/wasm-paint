@@ -3,6 +3,7 @@ use crate::line::line_antialias;
 use crate::path::{GlyphBounds, GlyphRun};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextDecoration {
     Underline,
     Overline,

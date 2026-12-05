@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use crate::{
     canvas::Screen,
-    composite::{blend_pixel, DrawOptions},
+    composite::{DrawOptions, blend_pixel},
     error::Error,
     paint::{Paint, PaintBounds},
 };

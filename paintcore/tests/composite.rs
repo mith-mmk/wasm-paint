@@ -1,7 +1,7 @@
 use paintcore::canvas::Screen;
 use paintcore::composite::{
-    composite_pixel, composite_screen, fill_rect_with_options, BlendMode, ClipMask, CompositeOp,
-    DrawOptions,
+    BlendMode, ClipMask, CompositeOp, DrawOptions, composite_pixel, composite_screen,
+    fill_rect_with_options,
 };
 use paintcore::layer::Layer;
 use paintcore::mask::Mask;

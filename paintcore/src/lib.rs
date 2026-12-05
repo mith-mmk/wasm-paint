@@ -8,9 +8,6 @@
     clippy::too_many_arguments
 )]
 
-/// A no-op retained for compatibility with earlier paintcore releases.
-pub fn test() {}
-
 pub mod affine;
 pub mod brush;
 pub mod canvas;

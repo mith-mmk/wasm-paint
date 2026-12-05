@@ -18,12 +18,12 @@
 
 use crate::affine::{Affine, InterpolationAlgorithm};
 use crate::canvas::Screen;
-use crate::layer::{checked_buffer_len, Layer};
+use crate::layer::{Layer, checked_buffer_len};
 use bin_rs::reader::StreamReader;
 use std::collections::HashMap;
 use std::io::Write;
 use wml2::draw::DecodeOptions;
-use wml2::draw::{image_to, ImageBuffer};
+use wml2::draw::{ImageBuffer, image_to};
 use wml2::metadata::DataMap;
 
 pub use wml2::error::{ImgError, ImgErrorKind};
