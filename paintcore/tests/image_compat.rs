@@ -292,3 +292,96 @@ fn reader_and_path_detect_contents_instead_of_extension() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(result.unwrap().image.as_raw(), image.as_raw());
 }
+
+#[test]
+fn aspect_resize_and_thumbnail_preserve_proportions() {
+    let rect = RgbaImage::from_raw(4, 2, vec![100; 4 * 2 * 4]).unwrap();
+    let resized = rect
+        .resize(2, 2, InterpolationAlgorithm::NearestNeighbor)
+        .unwrap();
+    assert_eq!(resized.dimensions(), (2, 1));
+    let thumb = rect.thumbnail(2, 10).unwrap();
+    assert_eq!(thumb.dimensions(), (2, 1));
+    assert!(rect.resize(0, 2, InterpolationAlgorithm::Bilinear).is_err());
+}
+
+#[test]
+fn rotations_and_flips_preserve_exact_pixels_including_hidden_rgb() {
+    // 2x3 image with distinct RGBA (including alpha = 0).
+    let raw = vec![
+        1, 2, 3, 255, 4, 5, 6, 0, // row 0
+        7, 8, 9, 128, 10, 11, 12, 64, // row 1
+        13, 14, 15, 32, 16, 17, 18, 16, // row 2
+    ];
+    let img = RgbaImage::from_raw(2, 3, raw).unwrap();
+    let r90 = img.rotate90().unwrap();
+    assert_eq!(r90.dimensions(), (3, 2));
+    assert_eq!(r90.get_pixel(0, 0), Some(&[13, 14, 15, 32]));
+    assert_eq!(r90.get_pixel(2, 0), Some(&[1, 2, 3, 255]));
+    assert_eq!(r90.get_pixel(2, 1), Some(&[4, 5, 6, 0]));
+    let r180 = img.rotate180().unwrap();
+    assert_eq!(r180.dimensions(), (2, 3));
+    assert_eq!(r180.get_pixel(0, 0), Some(&[16, 17, 18, 16]));
+    let r270 = img.rotate270().unwrap();
+    assert_eq!(r270.dimensions(), (3, 2));
+    assert_eq!(r270.get_pixel(0, 0), Some(&[4, 5, 6, 0]));
+    assert_eq!(r90.rotate270().unwrap().as_raw(), img.as_raw());
+    assert_eq!(r180.rotate180().unwrap().as_raw(), img.as_raw());
+    assert_eq!(img.fliph().unwrap().fliph().unwrap().as_raw(), img.as_raw());
+    assert_eq!(img.flipv().unwrap().flipv().unwrap().as_raw(), img.as_raw());
+}
+
+#[test]
+fn overlay_and_replace_clip_and_compose_correctly() {
+    let mut base = RgbaImage::from_raw(3, 3, vec![0, 0, 255, 255].repeat(9)).unwrap();
+    let top = RgbaImage::from_raw(2, 2, vec![255, 0, 0, 128].repeat(4)).unwrap();
+    base.overlay(&top, -1, 1).unwrap();
+    assert_eq!(base.get_pixel(0, 1).unwrap()[3], 255);
+    assert!(base.get_pixel(0, 1).unwrap()[0] > 100);
+    assert_eq!(base.get_pixel(1, 1), Some(&[0, 0, 255, 255]));
+
+    let mut base2 = RgbaImage::from_raw(3, 3, vec![0, 0, 255, 255].repeat(9)).unwrap();
+    base2.replace(&top, 2, 2).unwrap();
+    assert_eq!(base2.get_pixel(2, 2), Some(&[255, 0, 0, 128]));
+    base2.overlay(&top, 100, 100).unwrap();
+    base2.replace(&top, -100, -100).unwrap();
+}
+
+#[test]
+fn blur_invert_and_contrast_preserve_expected_channels() {
+    let img = source();
+    let inverted = img.invert().unwrap();
+    assert_eq!(inverted.get_pixel(0, 0), Some(&[0, 255, 255, 255]));
+    assert_eq!(inverted.get_pixel(1, 0), Some(&[255, 0, 255, 128]));
+    assert_eq!(inverted.invert().unwrap().as_raw(), img.as_raw());
+
+    let contrasted = img.contrast(0.0).unwrap();
+    assert_eq!(contrasted.as_raw(), img.as_raw());
+    assert!(img.contrast(f32::NAN).is_err());
+
+    let blurred_zero = img.blur(0.0).unwrap();
+    assert_eq!(blurred_zero.as_raw(), img.as_raw());
+    let blurred = img.blur(1.0).unwrap();
+    assert_eq!(blurred.dimensions(), img.dimensions());
+    assert!(img.blur(-1.0).is_err());
+    assert!(img.blur(f32::INFINITY).is_err());
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn save_infers_format_and_rejects_unknown_extension_without_creating_file() {
+    let img = source();
+    let bad = std::env::temp_dir().join(format!(
+        ".test-paintcore-save-{}.unknown",
+        std::process::id()
+    ));
+    assert!(img.save(&bad).is_err());
+    assert!(!bad.exists());
+
+    let png_path =
+        std::env::temp_dir().join(format!(".test-paintcore-save-{}.png", std::process::id()));
+    img.save(&png_path).unwrap();
+    let loaded = paintcore::image_compat::open(&png_path).unwrap();
+    std::fs::remove_file(&png_path).unwrap();
+    assert_eq!(loaded.image.as_raw(), img.as_raw());
+}
