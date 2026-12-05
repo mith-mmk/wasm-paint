@@ -1072,6 +1072,7 @@ impl Universe {
             } else {
                 FloodConnectivity::Four
             },
+            ..FloodOptions::default()
         };
         let mask = flood_mask(self.layer_mut(), x, y, options);
         let color = Color::from_argb_u32(argb);
@@ -1124,6 +1125,7 @@ impl Universe {
             } else {
                 FloodConnectivity::Four
             },
+            ..FloodOptions::default()
         };
         let mask = flood_mask(self.layer_mut(), x, y, options);
         self.store_mask(mask)

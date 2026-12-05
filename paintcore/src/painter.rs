@@ -21,7 +21,10 @@ use crate::composite::{
 };
 use crate::draw::draw_over_screen_with_alpha;
 type BoxError = Box<dyn std::error::Error>;
-use crate::fill::fill_with_alpha;
+use crate::fill::{
+    FloodOptions, fill_with_alpha, flood_mask as compute_flood_mask,
+    flood_mask_layers as compute_flood_mask_layers,
+};
 use crate::filter::{
     blur as filter_blur, filter, filter_with_option, grayscale as filter_grayscale,
     sharpness as filter_sharpness,
@@ -702,6 +705,42 @@ impl<'a> Painter<'a> {
             self.color.to_argb_u32(),
             self.color.alpha,
         );
+        self
+    }
+
+    pub fn flood_mask(&self, x: i32, y: i32, options: FloodOptions) -> Mask {
+        compute_flood_mask(self.screen, x, y, options)
+    }
+
+    pub fn flood_mask_layers(
+        &self,
+        references: &[&dyn Screen],
+        x: i32,
+        y: i32,
+        options: FloodOptions,
+    ) -> Mask {
+        compute_flood_mask_layers(references, x, y, options)
+    }
+
+    /// Generates a flood mask using `options` (including `gap_closing`) and fills
+    /// it onto the target screen with the active [`Paint`] and [`DrawOptions`].
+    pub fn flood_fill_with_options(&mut self, x: i32, y: i32, options: FloodOptions) -> &mut Self {
+        let mask = compute_flood_mask(self.screen, x, y, options);
+        fill_mask(self.screen, &mask, 0, 0, &self.paint, self.draw_options);
+        self
+    }
+
+    /// Generates a flood mask across `references` using `options` and fills it
+    /// onto the target screen with the active [`Paint`] and [`DrawOptions`].
+    pub fn flood_fill_layers(
+        &mut self,
+        references: &[&dyn Screen],
+        x: i32,
+        y: i32,
+        options: FloodOptions,
+    ) -> &mut Self {
+        let mask = compute_flood_mask_layers(references, x, y, options);
+        fill_mask(self.screen, &mask, 0, 0, &self.paint, self.draw_options);
         self
     }
 

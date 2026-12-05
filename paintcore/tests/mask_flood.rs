@@ -187,3 +187,123 @@ fn flood_boundaries_and_huge_masks_fail_safely() {
     assert!(Mask::try_new(u32::MAX, u32::MAX).is_err());
     assert!(Mask::from_coverage(2, 2, vec![0; 3]).is_err());
 }
+
+#[test]
+fn flood_gap_closing_seals_small_gaps_without_leaking() {
+    let mut reference = Layer::new("lines".to_string(), 16, 16);
+    {
+        let mut p = Painter::new(&mut reference);
+        p.clear_color(Color::rgb(255, 255, 255));
+        p.set_rgb(0, 0, 0);
+        // Box from (3, 3) to (12, 12) with a 2px gap on the right wall at (12, 7..=8)
+        p.line(3, 3, 12, 3)
+            .line(3, 3, 3, 12)
+            .line(3, 12, 12, 12)
+            .line(12, 3, 12, 6)
+            .line(12, 9, 12, 12);
+    }
+
+    let leaked = flood_mask(&reference, 7, 7, FloodOptions::default());
+    assert_eq!(leaked.get(0, 0), 255);
+
+    let sealed = flood_mask(
+        &reference,
+        7,
+        7,
+        FloodOptions {
+            gap_closing: 1,
+            ..FloodOptions::default()
+        },
+    );
+    assert_eq!(sealed.get(7, 7), 255);
+    assert_eq!(sealed.get(0, 0), 0);
+    assert_eq!(sealed.get(15, 15), 0);
+}
+
+#[test]
+fn flood_mask_layers_combines_multiple_reference_layers() {
+    let mut top_left = Layer::new("tl".to_string(), 16, 16);
+    Painter::new(&mut top_left)
+        .set_rgb(0, 0, 0)
+        .line(3, 3, 12, 3)
+        .line(3, 3, 3, 12);
+
+    let mut bottom_right = Layer::new("br".to_string(), 16, 16);
+    Painter::new(&mut bottom_right)
+        .set_rgb(0, 0, 0)
+        .line(3, 12, 12, 12)
+        .line(12, 3, 12, 12);
+
+    let mask = flood_mask_layers(
+        &[&top_left, &bottom_right],
+        7,
+        7,
+        FloodOptions {
+            color_mode: FloodColorMode::Rgba,
+            ..FloodOptions::default()
+        },
+    );
+    assert_eq!(mask.get(7, 7), 255);
+    assert_eq!(mask.get(0, 0), 0);
+
+    let mut fill_target = Layer::new("fill".to_string(), 16, 16);
+    Painter::new(&mut fill_target)
+        .set_rgb(255, 0, 0)
+        .flood_fill_layers(
+            &[&top_left, &bottom_right],
+            7,
+            7,
+            FloodOptions {
+                color_mode: FloodColorMode::Rgba,
+                ..FloodOptions::default()
+            },
+        );
+    assert_eq!(
+        Painter::new(&mut fill_target).pick(7, 7),
+        Some(Color::rgb(255, 0, 0))
+    );
+    assert_eq!(
+        Painter::new(&mut fill_target).pick(0, 0),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+}
+
+#[test]
+fn canvas_flood_mask_uses_enabled_layers_only() {
+    let mut canvas = Canvas::new(16, 16);
+    canvas.add_layer("a".to_string(), 16, 16, 0, 0).unwrap();
+    canvas.add_layer("b".to_string(), 16, 16, 0, 0).unwrap();
+    canvas
+        .add_layer("disabled".to_string(), 16, 16, 0, 0)
+        .unwrap();
+
+    if let Some(a) = canvas.layer_mut("a".to_string()) {
+        Painter::new(a)
+            .set_rgb(0, 0, 0)
+            .line(3, 3, 12, 3)
+            .line(3, 3, 3, 12);
+    }
+    if let Some(b) = canvas.layer_mut("b".to_string()) {
+        Painter::new(b)
+            .set_rgb(0, 0, 0)
+            .line(3, 12, 12, 12)
+            .line(12, 3, 12, 12);
+    }
+    if let Some(d) = canvas.layer_mut("disabled".to_string()) {
+        Painter::new(d).set_rgb(255, 0, 0).line(7, 3, 7, 12);
+    }
+    canvas.set_disable("disabled".to_string()).unwrap();
+
+    let mask = canvas.flood_mask(
+        5,
+        7,
+        FloodOptions {
+            color_mode: FloodColorMode::Rgba,
+            ..FloodOptions::default()
+        },
+    );
+    // Disabled divider at x=7 should not block flood across to x=9
+    assert_eq!(mask.get(5, 7), 255);
+    assert_eq!(mask.get(9, 7), 255);
+    assert_eq!(mask.get(0, 0), 0);
+}

@@ -735,6 +735,52 @@ impl Canvas {
         self.combine_layers(true);
     }
 
+    /// Computes a flood-fill [`crate::mask::Mask`] across all enabled layers of this canvas
+    /// (including the base canvas when active) without modifying any layer pixels.
+    pub fn flood_mask(
+        &mut self,
+        start_x: i32,
+        start_y: i32,
+        options: crate::fill::FloodOptions,
+    ) -> crate::mask::Mask {
+        let width = self.width();
+        let height = self.height();
+        let Ok(mut combined) = Layer::try_new("__flood_ref__".to_string(), width, height) else {
+            return crate::mask::Mask::new(0, 0);
+        };
+        if self.current_layer.is_none() {
+            let base = self.canvas_ref();
+            crate::composite::composite_screen(
+                base,
+                &mut combined,
+                0,
+                0,
+                crate::composite::DrawOptions::default(),
+            );
+        }
+        let sorted = self.layers.sorted().clone();
+        for label in sorted {
+            if label == "__base__" || !self.layers.enable(label.clone()).unwrap_or_default() {
+                continue;
+            }
+            let Some(layer) = self.layers.get_combined_layer(label) else {
+                continue;
+            };
+            if !layer.enable() {
+                continue;
+            }
+            let (x, y) = layer.pos();
+            crate::composite::composite_screen(
+                layer,
+                &mut combined,
+                x,
+                y,
+                crate::composite::DrawOptions::default(),
+            );
+        }
+        crate::fill::flood_mask(&combined, start_x, start_y, options)
+    }
+
     fn combine_layers(&mut self, transparent_background: bool) {
         let background_color = self.background_color();
         let preserve_base = self.current_layer.is_none();
