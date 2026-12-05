@@ -549,30 +549,21 @@ impl RgbaImage {
     /// Source metadata is not implicitly embedded. This initial adapter copies
     /// the pixel buffer into WML2's existing encoder buffer.
     pub fn encode_to_vec(&self, format: ImageFormat) -> ImageResult<Vec<u8>> {
-        let mut image = ImageBuffer::from_buffer(
-            self.width() as usize,
-            self.height() as usize,
-            self.as_raw().to_vec(),
-        );
-        image_to(&mut image, format, None)
+        encode_screen_to_vec(self, format)
     }
 
     /// Encodes before writing so encoder failure does not modify the writer.
     /// Does not flush or close the caller-owned writer. Write failures may leave
     /// partial output, as with ordinary `Write::write_all`.
     pub fn write_to<W: Write>(&self, writer: &mut W, format: ImageFormat) -> ImageResult<()> {
-        let encoded = self.encode_to_vec(format)?;
-        writer.write_all(&encoded)?;
-        Ok(())
+        write_screen_to(self, writer, format)
     }
 
     /// Encodes and saves to `path`, inferring the format from the file extension.
     /// Encoding happens before opening/truncating `path`.
     #[cfg(not(target_family = "wasm"))]
     pub fn save<P: AsRef<std::path::Path>>(&self, path: P) -> ImageResult<()> {
-        let path = path.as_ref();
-        let format = format_from_extension(path)?;
-        self.save_with_format(path, format)
+        save_screen(self, path)
     }
 
     /// Encodes with `format` and writes to `path` (encoding before opening `path`).
@@ -582,10 +573,89 @@ impl RgbaImage {
         path: P,
         format: ImageFormat,
     ) -> ImageResult<()> {
-        let encoded = self.encode_to_vec(format)?;
-        std::fs::write(path, &encoded)?;
-        Ok(())
+        save_screen_with_format(self, path, format)
     }
+}
+
+impl Screen for RgbaImage {
+    fn width(&self) -> u32 {
+        self.layer.width()
+    }
+
+    fn height(&self) -> u32 {
+        self.layer.height()
+    }
+
+    fn reinit(&mut self, width: u32, height: u32) {
+        self.layer.reinit(width, height);
+    }
+
+    fn buffer(&self) -> &[u8] {
+        self.layer.buffer()
+    }
+
+    fn buffer_mut(&mut self) -> &mut [u8] {
+        self.layer.buffer_mut()
+    }
+
+    fn clear(&mut self) {
+        self.layer.clear();
+    }
+
+    fn clear_with_color(&mut self, color: u32) {
+        self.layer.clear_with_color(color);
+    }
+
+    fn alpha(&self) -> Option<u8> {
+        self.layer.alpha()
+    }
+
+    fn set_alpha(&mut self, alpha: u8) {
+        self.layer.set_alpha(alpha);
+    }
+}
+
+pub(crate) fn encode_screen_to_vec(
+    screen: &dyn Screen,
+    format: ImageFormat,
+) -> ImageResult<Vec<u8>> {
+    let mut image = ImageBuffer::from_buffer(
+        screen.width() as usize,
+        screen.height() as usize,
+        screen.buffer().to_vec(),
+    );
+    image_to(&mut image, format, None)
+}
+
+pub(crate) fn write_screen_to<W: Write>(
+    screen: &dyn Screen,
+    writer: &mut W,
+    format: ImageFormat,
+) -> ImageResult<()> {
+    let encoded = encode_screen_to_vec(screen, format)?;
+    writer.write_all(&encoded)?;
+    Ok(())
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn save_screen<P: AsRef<std::path::Path>>(
+    screen: &dyn Screen,
+    path: P,
+) -> ImageResult<()> {
+    let path = path.as_ref();
+    let format = format_from_extension(path)?;
+    save_screen_with_format(screen, path, format)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn save_screen_with_format<P: AsRef<std::path::Path>>(
+    screen: &dyn Screen,
+    path: P,
+    format: ImageFormat,
+) -> ImageResult<()> {
+    let encoded = encode_screen_to_vec(screen, format)?;
+    std::fs::write(path, &encoded)?;
+    Ok(())
 }
 
 #[cfg(not(target_family = "wasm"))]

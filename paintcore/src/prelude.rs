@@ -15,6 +15,7 @@ pub use crate::line::*;
 pub use crate::mask::*;
 pub use crate::math::*;
 pub use crate::paint::*;
+pub use crate::painter::*;
 pub use crate::path::*;
 pub use crate::pen::*;
 pub use crate::point::*;
