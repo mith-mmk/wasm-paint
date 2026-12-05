@@ -3,6 +3,7 @@
 use crate::{canvas::Screen, mask::Mask, paint::Color};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CompositeOp {
     Clear,
     Source,
@@ -21,6 +22,7 @@ pub enum CompositeOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum BlendMode {
     #[default]
     Normal,

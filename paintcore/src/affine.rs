@@ -13,6 +13,7 @@ use core::f32::consts::PI;
 use std::cmp::Ordering;
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum InterpolationAlgorithm {
     NearestNeighbor,
     #[deprecated(note = "use NearestNeighbor")]

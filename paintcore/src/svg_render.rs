@@ -561,7 +561,30 @@ fn shape(tag: &str, p: &HashMap<&str, &str>, m: Matrix) -> Result<Vec<Command>> 
             let k = 0.5522848;
             let dx = k * rx;
             let dy = k * ry;
-            format!("M{} {cy} C{} {} {} {} {cx} {} C{} {} {} {} {} {cy} C{} {} {} {} {cx} {} C{} {} {} {} {} {cy} Z",cx+rx,cx+rx,cy+dy,cx+dx,cy+ry,cy+ry,cx-dx,cy+ry,cx-rx,cy+dy,cx-rx,cx-rx,cy-dy,cx-dx,cy-ry,cy-ry,cx+dx,cy-ry,cx+rx,cy-dy,cx+rx)
+            format!(
+                "M{} {cy} C{} {} {} {} {cx} {} C{} {} {} {} {} {cy} C{} {} {} {} {cx} {} C{} {} {} {} {} {cy} Z",
+                cx + rx,
+                cx + rx,
+                cy + dy,
+                cx + dx,
+                cy + ry,
+                cy + ry,
+                cx - dx,
+                cy + ry,
+                cx - rx,
+                cy + dy,
+                cx - rx,
+                cx - rx,
+                cy - dy,
+                cx - dx,
+                cy - ry,
+                cy - ry,
+                cx + dx,
+                cy - ry,
+                cx + rx,
+                cy - dy,
+                cx + rx
+            )
         }
         "polyline" | "polygon" => {
             let values: Vec<_> =
@@ -1455,9 +1478,11 @@ mod tests {
     fn relative_repeated_and_degenerate_arcs_preserve_path_state() {
         let commands = path("M3 5 a2 2 0 0 1 2 2 2 2 0 0 1 -2 2 s1 1 2 0 z l1 2", ID).unwrap();
         let len = commands.len();
-        assert!(commands
-            .iter()
-            .any(|command| matches!(command, Command::CubicBezier(_, _, (5., 7.)))));
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, Command::CubicBezier(_, _, (5., 7.))))
+        );
         assert!(matches!(
             commands[len - 4],
             Command::CubicBezier(_, _, (3., 9.))
@@ -1489,10 +1514,12 @@ mod tests {
         }
         assert!(path("M0 0 A100 100 0 1 1 2 0", [1e6, 0., 0., 1e6, 0., 0.]).is_err());
         let too_many = format!("M0 0{}", " a10 10 0 1 1 1 0".repeat(12_500));
-        assert!(path(&too_many, ID)
-            .unwrap_err()
-            .to_string()
-            .contains("path command limit"));
+        assert!(
+            path(&too_many, ID)
+                .unwrap_err()
+                .to_string()
+                .contains("path command limit")
+        );
     }
 
     #[test]
@@ -1540,10 +1567,12 @@ mod tests {
 
     #[test]
     fn unsupported_content_in_defs_cannot_change_style_silently() {
-        assert!(parse(&svg(
-            "<defs><style>path { fill: red }</style></defs><path d='M0 0 L1 1'/>"
-        ))
-        .is_err());
+        assert!(
+            parse(&svg(
+                "<defs><style>path { fill: red }</style></defs><path d='M0 0 L1 1'/>"
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn gradients_and_viewports_reject_unsupported_defaults_and_positions() {
@@ -1567,10 +1596,12 @@ mod tests {
     }
     #[test]
     fn stroke_nonuniform_transform_is_not_silently_approximated() {
-        assert!(parse(&svg(
-            "<path d='M0 0 L2 2' stroke='red' transform='scale(2 1)'/>"
-        ))
-        .is_err());
+        assert!(
+            parse(&svg(
+                "<path d='M0 0 L2 2' stroke='red' transform='scale(2 1)'/>"
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn inherited_gradient_stops_keep_opacity_and_local_overrides() {
@@ -1586,23 +1617,27 @@ mod tests {
     #[test]
     fn cyclic_and_external_gradient_references_fail() {
         for reference in ["#b", "https://example.com/gradient"] {
-            let source=format!("<linearGradient id='a' href='{reference}'/><linearGradient id='b' href='#a'/><rect width='2' height='2' fill='url(#a)'/>");
+            let source = format!(
+                "<linearGradient id='a' href='{reference}'/><linearGradient id='b' href='#a'/><rect width='2' height='2' fill='url(#a)'/>"
+            );
             assert!(parse(&svg(&source)).is_err());
         }
     }
     #[test]
     fn known_adobe_metadata_is_accepted_but_other_styles_are_not() {
-        let source="<svg xmlns='http://www.w3.org/2000/svg' version='1.1' xml:space='preserve' x='0px' y='0px' viewBox='0 0 128 128' style='enable-background:new 0 0 128 128;'><rect width='2' height='2'/></svg>";
+        let source = "<svg xmlns='http://www.w3.org/2000/svg' version='1.1' xml:space='preserve' x='0px' y='0px' viewBox='0 0 128 128' style='enable-background:new 0 0 128 128;'><rect width='2' height='2'/></svg>";
         assert!(parse_document(source, ID).is_ok());
-        assert!(parse_document(
-            &source.replace("enable-background:new 0 0 128 128", "filter:url(#x)"),
-            ID
-        )
-        .is_err());
+        assert!(
+            parse_document(
+                &source.replace("enable-background:new 0 0 128 128", "filter:url(#x)"),
+                ID
+            )
+            .is_err()
+        );
     }
     #[test]
     fn clip_use_transform_and_group_clip_remain_fixed_for_children() {
-        let source="<defs><path id='shape' d='M0 0 L2 0 L2 2 Z'/></defs><clipPath id='c' transform='translate(1 0)'><use href='#shape' x='2' transform='scale(2)'/></clipPath><g transform='translate(10 0)' clip-path='url(#c)'><path transform='translate(100 0)' d='M0 0 L1 1 L0 1 Z'/></g>";
+        let source = "<defs><path id='shape' d='M0 0 L2 0 L2 2 Z'/></defs><clipPath id='c' transform='translate(1 0)'><use href='#shape' x='2' transform='scale(2)'/></clipPath><g transform='translate(10 0)' clip-path='url(#c)'><path transform='translate(100 0)' d='M0 0 L1 1 L0 1 Z'/></g>";
         let layers = parse(&svg(source)).unwrap();
         assert_eq!(layers[0].clips.len(), 1);
         assert!(matches!(
@@ -1616,11 +1651,11 @@ mod tests {
     }
     #[test]
     fn clip_rule_and_nested_group_intersection_are_preserved() {
-        let source="<clipPath id='a' clip-rule='evenodd'><path d='M0 0 L5 0 L5 5 Z'/></clipPath><clipPath id='b'><rect width='2' height='2'/></clipPath><g clip-path='url(#a)'><g clip-path='url(#b)'><rect width='5' height='5'/></g></g>";
+        let source = "<clipPath id='a' clip-rule='evenodd'><path d='M0 0 L5 0 L5 5 Z'/></clipPath><clipPath id='b'><rect width='2' height='2'/></clipPath><g clip-path='url(#a)'><g clip-path='url(#b)'><rect width='5' height='5'/></g></g>";
         let layers = parse(&svg(source)).unwrap();
         assert_eq!(layers[0].clips.len(), 2);
         assert_eq!(layers[0].clips[0].rule, FillRule::EvenOdd);
-        let source="<svg viewBox='0 0 10 10' clip-rule='evenodd'><clipPath id='c'><rect width='2' height='2'/></clipPath><rect width='5' height='5' clip-path='url(#c)'/></svg>";
+        let source = "<svg viewBox='0 0 10 10' clip-rule='evenodd'><clipPath id='c'><rect width='2' height='2'/></clipPath><rect width='5' height='5' clip-path='url(#c)'/></svg>";
         assert_eq!(
             match &parse_document(source, ID).unwrap()[0] {
                 SvgPreparedNode::Paint(p) => p.clips[0].rule,
@@ -1638,7 +1673,14 @@ mod tests {
             "<clipPath id='c'><use href='https://example.com/a'/></clipPath>",
             "<clipPath id='c'><use href='#c'/></clipPath>",
             "<clipPath id='c'><use href='#s'/></clipPath><use id='s' href='#s'/>",
-        ] {assert!(parse(&svg(&format!("{definition}<rect width='2' height='2' clip-path='url(#c)'/>"))).is_err());}
+        ] {
+            assert!(
+                parse(&svg(&format!(
+                    "{definition}<rect width='2' height='2' clip-path='url(#c)'/>"
+                )))
+                .is_err()
+            );
+        }
     }
     #[test]
     fn leaf_opacity_does_not_leak_and_isolated_groups_are_accepted() {
@@ -1647,14 +1689,16 @@ mod tests {
         assert_eq!(layers[1].opacity, 1.);
         assert_eq!(layers[2].opacity, 0.25);
         assert!(parse(&svg("<g opacity='.5'><rect width='2' height='2'/></g>")).is_ok());
-        assert!(parse(&svg(
-            "<rect width='2' height='2' stroke='red' opacity='.5'/>"
-        ))
-        .is_ok());
+        assert!(
+            parse(&svg(
+                "<rect width='2' height='2' stroke='red' opacity='.5'/>"
+            ))
+            .is_ok()
+        );
     }
     #[test]
     fn group_clip_and_opacity_are_single_boundaries_not_child_effects() {
-        let source="<svg viewBox='0 0 10 10'><clipPath id='c'><rect width='5' height='5'/></clipPath><g clip-path='url(#c)' opacity='.5'><rect width='5' height='5'/><rect x='2' width='5' height='5'/></g></svg>";
+        let source = "<svg viewBox='0 0 10 10'><clipPath id='c'><rect width='5' height='5'/></clipPath><g clip-path='url(#c)' opacity='.5'><rect width='5' height='5'/><rect x='2' width='5' height='5'/></g></svg>";
         let nodes = parse_document(source, ID).unwrap();
         let SvgPreparedNode::Group {
             children,
@@ -1689,7 +1733,7 @@ mod tests {
     }
     #[test]
     fn local_use_transform_and_inherited_style_follow_shadow_tree_order() {
-        let source="<svg viewBox='0 0 10 10'><defs><g id='s' transform='translate(1 0)'><rect width='1' height='1'/><rect x='2' width='1' height='1' fill='blue'/></g></defs><use href='#s' x='3' transform='scale(2)' fill='red'/></svg>";
+        let source = "<svg viewBox='0 0 10 10'><defs><g id='s' transform='translate(1 0)'><rect width='1' height='1'/><rect x='2' width='1' height='1' fill='blue'/></g></defs><use href='#s' x='3' transform='scale(2)' fill='red'/></svg>";
         let nodes = parse_document(source, ID).unwrap();
         let SvgPreparedNode::Paint(a) = &nodes[0] else {
             panic!("expected paint")

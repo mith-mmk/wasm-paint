@@ -2,7 +2,7 @@
 
 use crate::{
     canvas::Screen,
-    composite::{blend_pixel, DrawOptions},
+    composite::{DrawOptions, blend_pixel},
     error::Error,
     mask::Mask,
     paint::{Paint, PaintBounds, PreparedPaint},

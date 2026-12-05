@@ -23,7 +23,7 @@ pub enum ImageAlign {
     Bottom,
 }
 
-use wml2::draw::{image_loader, DecodeOptions, DrawCallback};
+use wml2::draw::{DecodeOptions, DrawCallback, image_loader};
 use wml2::warning::ImgWarnings;
 
 pub fn draw_image(

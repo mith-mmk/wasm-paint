@@ -10,7 +10,7 @@ use crate::{
     image,
     layer::Layer,
     line,
-    mask::{fill_mask_with_paint_bounds, Mask},
+    mask::{Mask, fill_mask_with_paint_bounds},
     paint::{Paint, PaintBounds},
     prelude::{DrawOptions, Screen},
     spline,
@@ -22,8 +22,8 @@ use std::cmp::Ordering;
 pub use fontcore::commands;
 #[cfg(feature = "font")]
 pub use fontcore::{
-    load_font_from_buffer, FontEngine, FontFaceDescriptor, FontFamily, FontFile, FontOptions,
-    FontRef, FontStretch, FontStyle, FontVariant, FontWeight, TextDirection,
+    FontEngine, FontFaceDescriptor, FontFamily, FontFile, FontOptions, FontRef, FontStretch,
+    FontStyle, FontVariant, FontWeight, TextDirection, load_font_from_buffer,
 };
 #[cfg(feature = "font")]
 pub type LoadedFont = fontcore::FontFace;
@@ -771,19 +771,11 @@ fn gradient_spread_t(mut t: f32, spread: GradientSpread) -> f32 {
         GradientSpread::Pad => t.clamp(0.0, 1.0),
         GradientSpread::Repeat => {
             t = t - t.floor();
-            if t < 0.0 {
-                t + 1.0
-            } else {
-                t
-            }
+            if t < 0.0 { t + 1.0 } else { t }
         }
         GradientSpread::Reflect => {
             let period = t.rem_euclid(2.0);
-            if period <= 1.0 {
-                period
-            } else {
-                2.0 - period
-            }
+            if period <= 1.0 { period } else { 2.0 - period }
         }
     }
 }
@@ -2511,7 +2503,7 @@ fn draw_prepared_glyph(
                     std::io::ErrorKind::Unsupported,
                     "SVG glyph was not prepared",
                 )
-                .into())
+                .into());
             }
         }
     }
