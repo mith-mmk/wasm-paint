@@ -332,6 +332,205 @@ impl RgbaImage {
         Ok(result)
     }
 
+    /// Resizes to fit within `nwidth` x `nheight` while preserving aspect ratio.
+    ///
+    /// Uses the same checked affine sampler as [`RgbaImage::resize_exact`].
+    pub fn resize(
+        &self,
+        nwidth: u32,
+        nheight: u32,
+        algorithm: InterpolationAlgorithm,
+    ) -> ImageResult<Self> {
+        let src_w = self.width();
+        let src_h = self.height();
+        if [src_w, src_h, nwidth, nheight]
+            .iter()
+            .any(|&dimension| dimension == 0 || dimension > i32::MAX as u32)
+        {
+            return Err(invalid_parameter(
+                "resize dimensions must be nonzero and fit i32",
+            ));
+        }
+        let ratio_w = nwidth as f64 / src_w as f64;
+        let ratio_h = nheight as f64 / src_h as f64;
+        let ratio = ratio_w.min(ratio_h);
+        let target_w = ((src_w as f64 * ratio).round() as u32).clamp(1, nwidth);
+        let target_h = ((src_h as f64 * ratio).round() as u32).clamp(1, nheight);
+        self.resize_exact(target_w, target_h, algorithm)
+    }
+
+    /// Resizes to fit within `nwidth` x `nheight` using Lanczos3 resampling.
+    pub fn thumbnail(&self, nwidth: u32, nheight: u32) -> ImageResult<Self> {
+        self.resize(nwidth, nheight, InterpolationAlgorithm::Lanczos3)
+    }
+
+    fn permute_pixels(
+        &self,
+        out_w: u32,
+        out_h: u32,
+        map_dst: impl Fn(u32, u32) -> (u32, u32),
+    ) -> ImageResult<Self> {
+        let mut result = Self::new(out_w, out_h)?;
+        let src_w = self.width() as usize;
+        let dst_w = out_w as usize;
+        let src = self.as_raw();
+        let dst = result.as_raw_mut();
+        for y in 0..self.height() {
+            for x in 0..self.width() {
+                let (dx, dy) = map_dst(x, y);
+                let si = (y as usize * src_w + x as usize) * 4;
+                let di = (dy as usize * dst_w + dx as usize) * 4;
+                dst[di..di + 4].copy_from_slice(&src[si..si + 4]);
+            }
+        }
+        Ok(result)
+    }
+
+    /// Rotates 90 degrees clockwise without interpolation loss.
+    pub fn rotate90(&self) -> ImageResult<Self> {
+        let h = self.height();
+        self.permute_pixels(h, self.width(), |x, y| (h - 1 - y, x))
+    }
+
+    /// Rotates 180 degrees without interpolation loss.
+    pub fn rotate180(&self) -> ImageResult<Self> {
+        let (w, h) = self.dimensions();
+        self.permute_pixels(w, h, |x, y| (w - 1 - x, h - 1 - y))
+    }
+
+    /// Rotates 270 degrees clockwise (90 degrees counter-clockwise) without interpolation loss.
+    pub fn rotate270(&self) -> ImageResult<Self> {
+        let w = self.width();
+        self.permute_pixels(self.height(), w, |x, y| (y, w - 1 - x))
+    }
+
+    /// Flips horizontally (left-to-right) without interpolation loss.
+    pub fn fliph(&self) -> ImageResult<Self> {
+        let (w, h) = self.dimensions();
+        self.permute_pixels(w, h, |x, y| (w - 1 - x, y))
+    }
+
+    /// Flips vertically (top-to-bottom) without interpolation loss.
+    pub fn flipv(&self) -> ImageResult<Self> {
+        let (w, h) = self.dimensions();
+        self.permute_pixels(w, h, |x, y| (x, h - 1 - y))
+    }
+
+    fn overlap_bounds(
+        &self,
+        top: &RgbaImage,
+        x: i64,
+        y: i64,
+    ) -> Option<(u32, u32, u32, u32, u32, u32)> {
+        let dst_w = i64::from(self.width());
+        let dst_h = i64::from(self.height());
+        let src_w = i64::from(top.width());
+        let src_h = i64::from(top.height());
+        let dst_x0 = x.max(0);
+        let dst_y0 = y.max(0);
+        let dst_x1 = x.saturating_add(src_w).min(dst_w);
+        let dst_y1 = y.saturating_add(src_h).min(dst_h);
+        if dst_x0 >= dst_x1 || dst_y0 >= dst_y1 {
+            return None;
+        }
+        let src_x0 = (dst_x0 - x) as u32;
+        let src_y0 = (dst_y0 - y) as u32;
+        let copy_w = (dst_x1 - dst_x0) as u32;
+        let copy_h = (dst_y1 - dst_y0) as u32;
+        Some((src_x0, src_y0, dst_x0 as u32, dst_y0 as u32, copy_w, copy_h))
+    }
+
+    /// Alpha-composites `top` onto `self` at `(x, y)` using SourceOver normal blending.
+    pub fn overlay(&mut self, top: &RgbaImage, x: i64, y: i64) -> ImageResult<()> {
+        let Some((sx0, sy0, dx0, dy0, copy_w, copy_h)) = self.overlap_bounds(top, x, y) else {
+            return Ok(());
+        };
+        let top_w = top.width() as usize;
+        let top_buf = top.as_raw();
+        let options = crate::composite::DrawOptions::default();
+        for row in 0..copy_h {
+            let sy = (sy0 + row) as usize;
+            let dy = (dy0 + row) as i32;
+            for col in 0..copy_w {
+                let si = (sy * top_w + (sx0 + col) as usize) * 4;
+                crate::composite::blend_pixel(
+                    &mut self.layer,
+                    (dx0 + col) as i32,
+                    dy,
+                    crate::paint::Color::rgba(
+                        top_buf[si],
+                        top_buf[si + 1],
+                        top_buf[si + 2],
+                        top_buf[si + 3],
+                    ),
+                    1.0,
+                    options,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies raw RGBA pixels from `top` onto `self` at `(x, y)` without alpha blending.
+    pub fn replace(&mut self, top: &RgbaImage, x: i64, y: i64) -> ImageResult<()> {
+        let Some((sx0, sy0, dx0, dy0, copy_w, copy_h)) = self.overlap_bounds(top, x, y) else {
+            return Ok(());
+        };
+        let src_w = top.width() as usize;
+        let dst_w = self.width() as usize;
+        let row_bytes = copy_w as usize * 4;
+        let src = top.as_raw();
+        let dst = self.as_raw_mut();
+        for row in 0..copy_h as usize {
+            let si = ((sy0 as usize + row) * src_w + sx0 as usize) * 4;
+            let di = ((dy0 as usize + row) * dst_w + dx0 as usize) * 4;
+            dst[di..di + row_bytes].copy_from_slice(&src[si..si + row_bytes]);
+        }
+        Ok(())
+    }
+
+    /// Applies a Gaussian blur with standard deviation `sigma`; alpha is filtered via `rgb_filter`.
+    pub fn blur(&self, sigma: f32) -> ImageResult<Self> {
+        if !sigma.is_finite() || sigma < 0.0 {
+            return Err(invalid_parameter("blur sigma must be finite and >= 0"));
+        }
+        if sigma == 0.0 || self.width() == 0 || self.height() == 0 {
+            return Self::from_raw(self.width(), self.height(), self.as_raw().to_vec());
+        }
+        let size = ((sigma * 6.0).ceil() as usize | 1).clamp(3, 31);
+        let kernel = crate::filter::Kernel::gaussian_kernel(size, sigma)?;
+        let mut result = Self::new(self.width(), self.height())?;
+        crate::filter::rgb_filter(&self.layer, &mut result.layer, &kernel)?;
+        Ok(result)
+    }
+
+    /// Inverts RGB channels (`255 - c`) while leaving alpha unchanged.
+    pub fn invert(&self) -> ImageResult<Self> {
+        let mut result = Self::from_raw(self.width(), self.height(), self.as_raw().to_vec())?;
+        for px in result.pixels_mut() {
+            px[0] = 255 - px[0];
+            px[1] = 255 - px[1];
+            px[2] = 255 - px[2];
+        }
+        Ok(result)
+    }
+
+    /// Adjusts RGB contrast around midpoint 128 (`contrast` in `image-rs` convention); alpha is unchanged.
+    pub fn contrast(&self, contrast: f32) -> ImageResult<Self> {
+        if !contrast.is_finite() {
+            return Err(invalid_parameter("contrast must be finite"));
+        }
+        let factor = ((100.0 + contrast) / 100.0).powi(2);
+        let mut result = Self::from_raw(self.width(), self.height(), self.as_raw().to_vec())?;
+        for px in result.pixels_mut() {
+            for c in &mut px[..3] {
+                let adjusted = 128.0 + factor * (f32::from(*c) - 128.0);
+                *c = adjusted.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Ok(result)
+    }
+
     /// Returns neutral RGB with unchanged alpha using paintcore's grayscale.
     pub fn grayscale(&self) -> ImageResult<Self> {
         let mut result = Self::new(self.width(), self.height())?;
@@ -365,6 +564,47 @@ impl RgbaImage {
         let encoded = self.encode_to_vec(format)?;
         writer.write_all(&encoded)?;
         Ok(())
+    }
+
+    /// Encodes and saves to `path`, inferring the format from the file extension.
+    /// Encoding happens before opening/truncating `path`.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn save<P: AsRef<std::path::Path>>(&self, path: P) -> ImageResult<()> {
+        let path = path.as_ref();
+        let format = format_from_extension(path)?;
+        self.save_with_format(path, format)
+    }
+
+    /// Encodes with `format` and writes to `path` (encoding before opening `path`).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn save_with_format<P: AsRef<std::path::Path>>(
+        &self,
+        path: P,
+        format: ImageFormat,
+    ) -> ImageResult<()> {
+        let encoded = self.encode_to_vec(format)?;
+        std::fs::write(path, &encoded)?;
+        Ok(())
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn format_from_extension(path: &std::path::Path) -> ImageResult<ImageFormat> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .ok_or_else(|| invalid_parameter("missing image file extension"))?;
+    match ext.as_str() {
+        "png" => Ok(ImageFormat::Png),
+        "jpg" | "jpeg" => Ok(ImageFormat::Jpeg),
+        "gif" => Ok(ImageFormat::Gif),
+        "bmp" => Ok(ImageFormat::Bmp),
+        "tif" | "tiff" => Ok(ImageFormat::Tiff),
+        "webp" => Ok(ImageFormat::Webp),
+        _ => Err(invalid_parameter(&format!(
+            "unsupported image extension: .{ext}"
+        ))),
     }
 }
 
