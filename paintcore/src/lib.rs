@@ -29,6 +29,7 @@ pub mod mapped_text;
 pub mod mask;
 pub mod math;
 pub mod paint;
+pub mod painter;
 pub mod path;
 pub mod pen;
 pub mod point;
