@@ -4,7 +4,7 @@ use paintcore::affine::{Affine, InterpolationAlgorithm};
 use paintcore::canvas::{Canvas, Screen};
 use paintcore::fill::fill;
 use paintcore::filter::{
-    combine, copy_to, filter_with_option, grayscale, median, rgb_filter, Kernel,
+    Kernel, combine, copy_to, filter_with_option, grayscale, median, rgb_filter,
 };
 use paintcore::grayscale::to_grayscale;
 use paintcore::image::ImageAlign;
@@ -34,10 +34,12 @@ fn fill_entire_region_does_not_read_past_scanline() {
 
     fill(&mut target, 1, 1, 0x112233);
 
-    assert!(target
-        .buffer()
-        .chunks_exact(4)
-        .all(|pixel| pixel == [0x11, 0x22, 0x33, 0xff]));
+    assert!(
+        target
+            .buffer()
+            .chunks_exact(4)
+            .all(|pixel| pixel == [0x11, 0x22, 0x33, 0xff])
+    );
 }
 
 #[test]

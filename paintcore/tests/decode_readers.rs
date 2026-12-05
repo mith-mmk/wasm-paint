@@ -1,7 +1,7 @@
 //! Regression coverage for the bin-rs 0.0.11 buffered-reader boundary.
 #![cfg(not(target_family = "wasm"))]
 use paintcore::image_compat::{
-    load_from_memory, read, read_with_limits, DecodeLimits, ImageFormat, RgbaImage,
+    DecodeLimits, ImageFormat, RgbaImage, load_from_memory, read, read_with_limits,
 };
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 

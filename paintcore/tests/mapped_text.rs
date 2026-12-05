@@ -79,10 +79,11 @@ fn family_provenance_survives_conversion() {
     let TextLayoutSource::Single(raw) = layout.source() else {
         panic!()
     };
-    assert!(raw
-        .glyph_sources()
-        .iter()
-        .any(|s| s.byte_range() == (1..3) && s.face_index() == 1));
+    assert!(
+        raw.glyph_sources()
+            .iter()
+            .any(|s| s.byte_range() == (1..3) && s.face_index() == 1)
+    );
     assert_render(
         &layout,
         &family
@@ -301,11 +302,13 @@ fn wrapped_and_hard_lines_work_with_family_and_composite_in_paintcore() {
         panic!()
     };
     assert_eq!(raw_hard.lines().len(), 2);
-    assert!(render(hard_fam.glyph_run())
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|p| p[3] > 0));
+    assert!(
+        render(hard_fam.glyph_run())
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 0)
+    );
 
     let wrapped_fam = MappedTextLayout::shape_wrapped_lines_family(
         &family,
@@ -319,11 +322,13 @@ fn wrapped_and_hard_lines_work_with_family_and_composite_in_paintcore() {
         panic!()
     };
     assert_eq!(raw_wrapped.lines().len(), 3);
-    assert!(render(wrapped_fam.glyph_run())
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|p| p[3] > 0));
+    assert!(
+        render(wrapped_fam.glyph_run())
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 0)
+    );
 
     let mut composite = fontcore::CompositeFont::new(vec![&face0])
         .unwrap()
@@ -347,11 +352,13 @@ fn wrapped_and_hard_lines_work_with_family_and_composite_in_paintcore() {
         panic!()
     };
     assert_eq!(raw_comp.lines().len(), 2);
-    assert!(render(wrapped_comp.glyph_run())
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|p| p[3] > 0));
+    assert!(
+        render(wrapped_comp.glyph_run())
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 0)
+    );
 }
 
 #[test]
@@ -420,18 +427,22 @@ fn draw_annotated_line_layout_translates_colors_and_rejects_non_finite_without_p
     }
     assert_eq!(actual.buffer(), expected.buffer());
     // Both ruby and emphasis colors must appear in the rendered output.
-    assert!(actual
-        .buffer()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|px| px[3] > 0 && px[0] > px[2]));
-    assert!(actual
-        .buffer()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|px| px[3] > 0 && px[1] > px[0]));
+    assert!(
+        actual
+            .buffer()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] > 0 && px[0] > px[2])
+    );
+    assert!(
+        actual
+            .buffer()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] > 0 && px[1] > px[0])
+    );
 
     // Non-finite coordinates must fail before any pixel is drawn.
     for (bad_x, bad_y) in [

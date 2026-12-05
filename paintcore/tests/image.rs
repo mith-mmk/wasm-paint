@@ -1,6 +1,6 @@
 use paintcore::canvas::Screen;
 use paintcore::image::decode_image_layer;
-use wml2::draw::{image_to, ImageBuffer};
+use wml2::draw::{ImageBuffer, image_to};
 use wml2::util::ImageFormat;
 
 #[test]
@@ -46,10 +46,12 @@ fn legacy_layer_callback_still_decodes_default_codec_outputs() {
     let layer = decode_image_layer("jpeg".into(), &encoded, 0).unwrap();
     assert_eq!((layer.width(), layer.height()), (2, 2));
     assert_eq!(layer.buffer().len(), 16);
-    assert!(layer
-        .buffer()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|pixel| pixel[3] == 255));
+    assert!(
+        layer
+            .buffer()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255)
+    );
 }

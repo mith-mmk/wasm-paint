@@ -1,9 +1,9 @@
 use paintcore::canvas::Screen;
 use paintcore::layer::Layer;
-use paintcore::math::{parse_tex_like, tex_like_plain_text, MathScript, MathToken};
+use paintcore::math::{MathScript, MathToken, parse_tex_like, tex_like_plain_text};
 use paintcore::path::{Glyph, GlyphBounds, GlyphMetrics, GlyphRun, PositionedGlyph};
 use paintcore::text::{
-    draw_text_decorations, glyph_run_bounds, TextDecoration, TextDecorationOptions,
+    TextDecoration, TextDecorationOptions, draw_text_decorations, glyph_run_bounds,
 };
 
 fn glyph_with_bounds(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Glyph {

@@ -1,6 +1,6 @@
 use paintcore::image_compat::{
-    load_from_memory, load_from_memory_with_limits, DecodeLimitExceeded, DecodeLimits, ImageFormat,
-    ImgError, ImgErrorKind, RgbaImage,
+    DecodeLimitExceeded, DecodeLimits, ImageFormat, ImgError, ImgErrorKind, RgbaImage,
+    load_from_memory, load_from_memory_with_limits,
 };
 use paintcore::layer::Layer;
 
@@ -150,14 +150,16 @@ fn expanded_budget_is_independent_and_accepts_exact_boundary() {
 #[test]
 fn failed_limits_do_not_leak_into_later_calls() {
     let encoded = source().encode_to_vec(ImageFormat::Png).unwrap();
-    assert!(load_from_memory_with_limits(
-        &encoded,
-        DecodeLimits {
-            pixels: 0,
-            ..DecodeLimits::default()
-        }
-    )
-    .is_err());
+    assert!(
+        load_from_memory_with_limits(
+            &encoded,
+            DecodeLimits {
+                pixels: 0,
+                ..DecodeLimits::default()
+            }
+        )
+        .is_err()
+    );
     assert_eq!(
         load_from_memory(&encoded).unwrap().image.as_raw(),
         source().as_raw()

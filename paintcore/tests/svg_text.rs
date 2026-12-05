@@ -154,11 +154,13 @@ fn mapped_hard_lines_and_bidi_apply_origin_once_and_fail_atomically() {
 
     let before = screen.buffer().to_vec();
     let unsupported = MappedTextLayout::shape_hard_lines(&engine, "A\u{fe0f}\nB\u{fe0f}").unwrap();
-    assert!(unsupported
-        .placed(0., 0.)
-        .unwrap()
-        .draw(&mut screen, 0xff000000)
-        .is_err());
+    assert!(
+        unsupported
+            .placed(0., 0.)
+            .unwrap()
+            .draw(&mut screen, 0xff000000)
+            .is_err()
+    );
     assert_eq!(screen.buffer(), before);
 
     let bidi = MappedTextLayout::shape_bidi(
