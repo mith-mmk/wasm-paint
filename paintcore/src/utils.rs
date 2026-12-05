@@ -53,11 +53,7 @@ pub fn normalization_points(
     let height = screen.height();
     let sx = {
         let x = min(x0, x1);
-        if x < 0 {
-            0_u32
-        } else {
-            x as u32
-        }
+        if x < 0 { 0_u32 } else { x as u32 }
     };
     let ex = {
         let x = max(x0, x1);
@@ -69,11 +65,7 @@ pub fn normalization_points(
     };
     let sy = {
         let y = min(y0, y1);
-        if y < 0 {
-            0_u32
-        } else {
-            y as u32
-        }
+        if y < 0 { 0_u32 } else { y as u32 }
     };
     let ey = {
         let y = max(y0, y1);

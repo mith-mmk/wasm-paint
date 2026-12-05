@@ -101,16 +101,17 @@ pub fn point_antialias(screen: &mut dyn Screen, x: f32, y: f32, color: u32, alph
     let dy0 = 1.0_f32 - ((y + 0.5 - size / 2.0) - sy); // dy0 = 0.75
     let dx1 = 1.0_f32 - (ex - (x + 0.5 + size / 2.0)); // dx1 = 0.25
     let dy1 = 1.0_f32 - (ey - (y + 0.5 + size / 2.0)); // dy1 = 0.75
-                                                       /*
-                                                         00        0y       10
-                                                        (dx0,dy0)   (1 ,dy0)  (dx1, dy0)
-                                                                 +----+
-                                                       (dx0, 1)   |(1,1)| (dx1 ,1)
-                                                       x0        |     | x1
-                                                                 +----+
-                                                                (1, dy0) 1y  (dx1, dy1) 11
-                                                       (dx0,dy1) 01
-                                                       */
+
+    /*
+      00        0y       10
+     (dx0,dy0)   (1 ,dy0)  (dx1, dy0)
+              +----+
+    (dx0, 1)   |(1,1)| (dx1 ,1)
+    x0        |     | x1
+              +----+
+             (1, dy0) 1y  (dx1, dy1) 11
+    (dx0,dy1) 01
+    */
 
     let weight00 = dx0 * dy0 * alpha;
     let weight01 = dx0 * dy1 * alpha;

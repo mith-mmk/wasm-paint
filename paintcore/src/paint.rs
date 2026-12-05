@@ -66,7 +66,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use crate::canvas::Screen;
-use crate::composite::{blend_pixel, DrawOptions};
+use crate::composite::{DrawOptions, blend_pixel};
 use crate::error::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,6 +137,7 @@ impl PaintBounds {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SpreadMode {
     #[default]
     Pad,
@@ -152,6 +153,7 @@ pub enum PaintUnits {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum GradientInterpolation {
     #[default]
     Srgb,
@@ -207,6 +209,7 @@ pub struct SweepGradient {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TileMode {
     #[default]
     Repeat,
@@ -216,6 +219,7 @@ pub enum TileMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SamplingMode {
     #[default]
     Nearest,
@@ -271,6 +275,7 @@ pub struct Pattern {
 
 /// A reusable source of color for drawing operations.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Paint {
     Solid(Color),
     LinearGradient(LinearGradient),
@@ -397,11 +402,7 @@ fn spread_value(value: f32, spread: SpreadMode) -> f32 {
         SpreadMode::Repeat => value.rem_euclid(1.0),
         SpreadMode::Reflect => {
             let period = value.rem_euclid(2.0);
-            if period <= 1.0 {
-                period
-            } else {
-                2.0 - period
-            }
+            if period <= 1.0 { period } else { 2.0 - period }
         }
     }
 }

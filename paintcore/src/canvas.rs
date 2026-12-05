@@ -10,7 +10,7 @@ use crate::clear::fillrect;
 use crate::draw::draw_over_screen;
 use crate::draw::*;
 //use crate::layer;
-use crate::layer::{allocate_buffer, checked_buffer_len, AnimationControl, Layer};
+use crate::layer::{AnimationControl, Layer, allocate_buffer, checked_buffer_len};
 use crate::pen::Pen;
 use crate::rect;
 use crate::spline;
@@ -344,7 +344,7 @@ impl PackedLayers {
             _ => {
                 return Err(Box::new(crate::error::Error {
                     message: "Layer is none".to_string(),
-                }))
+                }));
             }
         };
         Ok(())
