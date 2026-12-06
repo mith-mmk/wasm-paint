@@ -167,3 +167,46 @@ pub fn auto_brightness(src: &dyn Screen, dest: &mut dyn Screen) -> Result<(), Er
         )
     })
 }
+
+/// Per-channel and luminance histogram for an RGBA8 [`Screen`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Histogram {
+    pub red: [u32; 256],
+    pub green: [u32; 256],
+    pub blue: [u32; 256],
+    pub alpha: [u32; 256],
+    pub luminance: [u32; 256],
+    pub pixel_count: usize,
+}
+
+impl Default for Histogram {
+    fn default() -> Self {
+        Self {
+            red: [0; 256],
+            green: [0; 256],
+            blue: [0; 256],
+            alpha: [0; 256],
+            luminance: [0; 256],
+            pixel_count: 0,
+        }
+    }
+}
+
+/// Computes RGBA and luminance histograms for `src`.
+pub fn histogram(src: &dyn Screen) -> Histogram {
+    let mut hist = Histogram::default();
+    let expected = (src.width() as usize)
+        .saturating_mul(src.height() as usize)
+        .saturating_mul(4);
+    let len = src.buffer().len().min(expected);
+    for px in src.buffer()[..len].chunks_exact(4) {
+        hist.red[px[0] as usize] += 1;
+        hist.green[px[1] as usize] += 1;
+        hist.blue[px[2] as usize] += 1;
+        hist.alpha[px[3] as usize] += 1;
+        let lum = luminance(px[0], px[1], px[2]).round().clamp(0.0, 255.0) as usize;
+        hist.luminance[lum] += 1;
+        hist.pixel_count += 1;
+    }
+    hist
+}
