@@ -1113,6 +1113,20 @@ impl Universe {
         compare_alpha: bool,
         eight_connected: bool,
     ) -> u32 {
+        self.create_flood_mask_with_gap(x, y, tolerance, compare_alpha, eight_connected, 0)
+    }
+
+    #[wasm_bindgen(js_name = floodFillWithGap)]
+    pub fn flood_fill_with_gap(
+        &mut self,
+        x: i32,
+        y: i32,
+        tolerance: u8,
+        compare_alpha: bool,
+        eight_connected: bool,
+        gap_closing: u32,
+        argb: u32,
+    ) -> bool {
         let options = FloodOptions {
             tolerance,
             color_mode: if compare_alpha {
@@ -1125,9 +1139,90 @@ impl Universe {
             } else {
                 FloodConnectivity::Four
             },
-            ..FloodOptions::default()
+            gap_closing,
         };
         let mask = flood_mask(self.layer_mut(), x, y, options);
+        let color = Color::from_argb_u32(argb);
+        let changed = self
+            .layer_mut()
+            .buffer()
+            .chunks_exact(4)
+            .zip(mask.coverage())
+            .any(|(pixel, &coverage)| {
+                coverage != 0
+                    && (color.alpha != u8::MAX
+                        || pixel[0] != color.red
+                        || pixel[1] != color.green
+                        || pixel[2] != color.blue
+                        || pixel[3] != color.alpha)
+            });
+        if !changed {
+            return false;
+        }
+        fill_mask(
+            self.layer_mut(),
+            &mask,
+            0,
+            0,
+            &Paint::Solid(color),
+            paintcore::composite::DrawOptions::default(),
+        );
+        true
+    }
+
+    #[wasm_bindgen(js_name = createFloodMaskWithGap)]
+    pub fn create_flood_mask_with_gap(
+        &mut self,
+        x: i32,
+        y: i32,
+        tolerance: u8,
+        compare_alpha: bool,
+        eight_connected: bool,
+        gap_closing: u32,
+    ) -> u32 {
+        let options = FloodOptions {
+            tolerance,
+            color_mode: if compare_alpha {
+                FloodColorMode::Rgba
+            } else {
+                FloodColorMode::Rgb
+            },
+            connectivity: if eight_connected {
+                FloodConnectivity::Eight
+            } else {
+                FloodConnectivity::Four
+            },
+            gap_closing,
+        };
+        let mask = flood_mask(self.layer_mut(), x, y, options);
+        self.store_mask(mask)
+    }
+
+    #[wasm_bindgen(js_name = createCanvasFloodMask)]
+    pub fn create_canvas_flood_mask(
+        &mut self,
+        x: i32,
+        y: i32,
+        tolerance: u8,
+        compare_alpha: bool,
+        eight_connected: bool,
+        gap_closing: u32,
+    ) -> u32 {
+        let options = FloodOptions {
+            tolerance,
+            color_mode: if compare_alpha {
+                FloodColorMode::Rgba
+            } else {
+                FloodColorMode::Rgb
+            },
+            connectivity: if eight_connected {
+                FloodConnectivity::Eight
+            } else {
+                FloodConnectivity::Four
+            },
+            gap_closing,
+        };
+        let mask = self.canvas.flood_mask(x, y, options);
         self.store_mask(mask)
     }
 
@@ -1480,6 +1575,125 @@ impl Universe {
             ),
         );
         Ok(id)
+    }
+
+    fn store_brush(&mut self, stroke: BrushStroke) -> u32 {
+        let id = self.next_brush_id;
+        self.next_brush_id = self.next_brush_id.wrapping_add(1).max(1);
+        self.brushes.insert(id, stroke);
+        id
+    }
+
+    #[wasm_bindgen(js_name = createCalligraphyBrush)]
+    pub fn create_calligraphy_brush(
+        &mut self,
+        tip_width: u32,
+        tip_height: u32,
+        tip_angle: f32,
+        size: f32,
+        opacity: f32,
+        flow: f32,
+        spacing: f32,
+        stabilizer: f32,
+        tilt_sensitivity: f32,
+        seed: u32,
+    ) -> u32 {
+        let tip = BrushTip::calligraphy(tip_width, tip_height, tip_angle);
+        self.store_brush(BrushStroke::new(
+            tip,
+            BrushSettings {
+                size,
+                opacity,
+                flow,
+                spacing,
+                stabilizer,
+                tilt_sensitivity,
+                ..BrushSettings::default()
+            },
+            seed as u64,
+        ))
+    }
+
+    #[wasm_bindgen(js_name = createBristleBrush)]
+    pub fn create_bristle_brush(
+        &mut self,
+        diameter: u32,
+        count: u32,
+        size: f32,
+        opacity: f32,
+        flow: f32,
+        spacing: f32,
+        stabilizer: f32,
+        tilt_sensitivity: f32,
+        seed: u32,
+    ) -> u32 {
+        let tip = BrushTip::bristle(diameter, count, seed as u64);
+        self.store_brush(BrushStroke::new(
+            tip,
+            BrushSettings {
+                size,
+                opacity,
+                flow,
+                spacing,
+                stabilizer,
+                tilt_sensitivity,
+                ..BrushSettings::default()
+            },
+            seed as u64,
+        ))
+    }
+
+    #[wasm_bindgen(js_name = createSmudgeBrush)]
+    pub fn create_smudge_brush(
+        &mut self,
+        diameter: u32,
+        size: f32,
+        spacing: f32,
+        strength: f32,
+        stabilizer: f32,
+        seed: u32,
+    ) -> u32 {
+        let tip = BrushTip::circle(diameter);
+        self.store_brush(BrushStroke::new(
+            tip,
+            BrushSettings {
+                size,
+                spacing,
+                stabilizer,
+                mode: BrushMode::Smudge { strength },
+                ..BrushSettings::default()
+            },
+            seed as u64,
+        ))
+    }
+
+    #[wasm_bindgen(js_name = createWetMixBrush)]
+    pub fn create_wet_mix_brush(
+        &mut self,
+        diameter: u32,
+        size: f32,
+        opacity: f32,
+        flow: f32,
+        spacing: f32,
+        mix: f32,
+        load: f32,
+        stabilizer: f32,
+        seed: u32,
+    ) -> u32 {
+        let tip = BrushTip::circle(diameter);
+        self.store_brush(BrushStroke::new(
+            tip,
+            BrushSettings {
+                size,
+                opacity,
+                flow,
+                spacing,
+                stabilizer,
+                mode: BrushMode::WetMix { mix, load },
+                ..BrushSettings::default()
+            },
+            seed as u64,
+        ))
     }
 
     #[wasm_bindgen(js_name = brushSampleSolid)]
@@ -2452,6 +2666,82 @@ impl Universe {
         }
     }
 
+    fn apply_canvas_filter<F>(&mut self, canvas_in: usize, canvas_out: usize, op: F)
+    where
+        F: FnOnce(&dyn Screen, &mut dyn Screen) -> Result<(), std::io::Error>,
+    {
+        if canvas_in == 0 && canvas_out == 0 {
+            let _ = Painter::new(&mut self.canvas).apply_filter("copy");
+            let mut snapshot = Layer::tmp(self.canvas.width(), self.canvas.height());
+            snapshot.buffer_mut().copy_from_slice(self.canvas.buffer());
+            let _ = op(&snapshot, &mut self.canvas);
+        } else if canvas_in == 0 {
+            let output_canvas = &mut *self.append_canvas[canvas_out - 1].write().unwrap();
+            let _ = op(&self.canvas, output_canvas);
+        } else if canvas_out == 0 {
+            let input_canvas = &*self.append_canvas[canvas_in - 1].read().unwrap();
+            let _ = op(input_canvas, &mut self.canvas);
+        } else {
+            let input_canvas = &*self.append_canvas[canvas_in - 1].read().unwrap();
+            let output_canvas = &mut *self.append_canvas[canvas_out - 1].write().unwrap();
+            let _ = op(input_canvas, output_canvas);
+        }
+    }
+
+    #[wasm_bindgen(js_name = threshold)]
+    pub fn threshold(&mut self, canvas_in: usize, canvas_out: usize, level: u8) {
+        self.apply_canvas_filter(canvas_in, canvas_out, |src, dest| {
+            paintcore::filter::threshold(src, dest, level)
+        });
+    }
+
+    #[wasm_bindgen(js_name = noise)]
+    pub fn noise(&mut self, canvas_in: usize, canvas_out: usize, amount: f32, seed: u32) {
+        self.apply_canvas_filter(canvas_in, canvas_out, |src, dest| {
+            paintcore::filter::noise(src, dest, amount, seed as u64)
+        });
+    }
+
+    #[wasm_bindgen(js_name = mosaic)]
+    pub fn mosaic(&mut self, canvas_in: usize, canvas_out: usize, block_size: u32) {
+        self.apply_canvas_filter(canvas_in, canvas_out, |src, dest| {
+            paintcore::filter::mosaic(src, dest, block_size)
+        });
+    }
+
+    #[wasm_bindgen(js_name = dropShadow)]
+    pub fn drop_shadow(
+        &mut self,
+        canvas_in: usize,
+        canvas_out: usize,
+        offset_x: i32,
+        offset_y: i32,
+        blur_radius: u32,
+        argb: u32,
+    ) {
+        let color = Color::from_argb_u32(argb);
+        self.apply_canvas_filter(canvas_in, canvas_out, |src, dest| {
+            paintcore::filter::drop_shadow(src, dest, offset_x, offset_y, blur_radius, color)
+        });
+    }
+
+    #[wasm_bindgen(js_name = histogramLuminance)]
+    pub fn histogram_luminance(&self) -> Vec<u32> {
+        paintcore::color::histogram(&self.canvas).luminance.to_vec()
+    }
+
+    #[wasm_bindgen(js_name = histogramChannel)]
+    pub fn histogram_channel(&self, channel: u8) -> Vec<u32> {
+        let hist = paintcore::color::histogram(&self.canvas);
+        match channel {
+            0 => hist.red.to_vec(),
+            1 => hist.green.to_vec(),
+            2 => hist.blue.to_vec(),
+            3 => hist.alpha.to_vec(),
+            _ => hist.luminance.to_vec(),
+        }
+    }
+
     #[wasm_bindgen(js_name = affineTest2)]
     pub fn affine_test2(
         &mut self,
@@ -2898,6 +3188,8 @@ mod tests {
     use super::Universe;
     use paintcore::canvas::Screen;
 
+    use paintcore::prelude::*;
+
     fn create_test_brush(universe: &mut Universe) -> u32 {
         universe
             .create_brush(
@@ -2989,5 +3281,77 @@ mod tests {
 
         assert!(universe.release_brush(brush_id));
         assert!(!universe.release_brush(brush_id));
+    }
+
+    #[test]
+    fn flood_with_gap_and_canvas_flood_mask_work() {
+        let mut universe = Universe::new(16, 16);
+        {
+            let layer = universe.layer_mut();
+            Painter::new(layer)
+                .clear_color(Color::rgb(255, 255, 255))
+                .set_rgb(0, 0, 0)
+                .line(3, 3, 12, 3)
+                .line(3, 3, 3, 12)
+                .line(3, 12, 12, 12)
+                .line(12, 3, 12, 6)
+                .line(12, 9, 12, 12);
+        }
+        assert!(universe.flood_fill_with_gap(7, 7, 0, false, false, 1, 0xffff_0000));
+        assert_eq!(
+            Painter::new(universe.layer_mut()).pick(7, 7),
+            Some(Color::rgb(255, 0, 0))
+        );
+        assert_eq!(
+            Painter::new(universe.layer_mut()).pick(0, 0),
+            Some(Color::rgb(255, 255, 255))
+        );
+
+        let mask_id = universe.create_canvas_flood_mask(0, 0, 0, false, false, 0);
+        assert_eq!(universe.mask_coverage(mask_id, 0, 0).unwrap(), 255);
+        assert_eq!(universe.mask_coverage(mask_id, 7, 7).unwrap(), 0);
+    }
+
+    #[test]
+    fn enhanced_brushes_and_effects_work() {
+        let mut universe = Universe::new(16, 16);
+        let cal = universe.create_calligraphy_brush(8, 2, 0.5, 8.0, 1.0, 1.0, 0.2, 0.5, 1.0, 1);
+        let bristle = universe.create_bristle_brush(8, 6, 8.0, 1.0, 1.0, 0.2, 0.0, 0.0, 2);
+        let smudge = universe.create_smudge_brush(6, 6.0, 0.25, 0.8, 0.0, 3);
+        let wet = universe.create_wet_mix_brush(6, 6.0, 1.0, 1.0, 0.25, 0.5, 0.5, 0.0, 4);
+
+        assert!(
+            universe
+                .brush_sample_solid(cal, 8.0, 8.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0xffff_0000)
+                .unwrap()
+                >= 1
+        );
+        assert!(
+            universe
+                .brush_sample_solid(bristle, 4.0, 4.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0xff00_ff00)
+                .unwrap()
+                >= 1
+        );
+        assert!(
+            universe
+                .brush_sample_solid(smudge, 8.0, 8.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0xff00_0000)
+                .unwrap()
+                >= 1
+        );
+        assert!(
+            universe
+                .brush_sample_solid(wet, 12.0, 12.0, 1.0, 0.0, 0.0, 0.0, 3.0, 0xff00_00ff)
+                .unwrap()
+                >= 1
+        );
+
+        let hist = universe.histogram_luminance();
+        assert_eq!(hist.len(), 256);
+        assert_eq!(hist.iter().sum::<u32>(), 16 * 16);
+
+        universe.threshold(0, 0, 128);
+        universe.mosaic(0, 0, 2);
+        let px = Painter::new(&mut universe.canvas).pick(0, 0).unwrap();
+        assert!(px.red == 0 || px.red == 255);
     }
 }
