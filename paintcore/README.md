@@ -11,10 +11,10 @@ depend on a GPU backend or an external rasterizer. The existing `u32`, `Pen`, `C
 
 ```toml
 [dependencies]
-paintcore = "0.0.35"
+paintcore = "0.1.0"
 ```
 
-Version 0.0.35 uses WML2 0.0.45 and optional fontcore 0.0.22. Callers sharing
+Version 0.1.0 uses WML2 0.1.0 and optional fontcore 0.1.0. Callers sharing
 these crates' public types with paintcore must align their direct dependency
 versions, or use paintcore re-exports where available; these type identities
 can differ from prior releases. Reader adapters use bin-rs 0.1.0.
@@ -29,10 +29,16 @@ can differ from prior releases. Reader adapters use bin-rs 0.1.0.
 - Repeat/Mirror/Clamp/Decal pattern tiling, nearest/bilinear sampling, and affine transforms
 - checked 8-bit `Mask` allocation, rectangle/path masks, boolean operations, grow/shrink,
   feather, and Paint-based mask filling
-- configurable flood masks with RGB/RGBA tolerance and 4/8 connectivity
+- configurable flood masks with RGB/RGBA tolerance, 4/8 connectivity, gap closing, and
+  multi-layer reference surfaces (`flood_mask_layers`, `Canvas::flood_mask`)
 - public path fill/stroke mask generation, fill rules, caps, joins, miter limits, and dashes
-- stateful distance-spaced brushes with pressure mapping, opacity, flow, rotation, and seeded
-  scatter; circle, rectangle, legacy `Pen`, and arbitrary Mask tips are supported
+- stateful distance-spaced brushes with pressure mapping, opacity, flow, rotation, seeded
+  scatter, stroke stabilizer, tilt deformation, and smudge/wet-mix modes; circle, rectangle,
+  calligraphy, bristle, legacy `Pen`, and arbitrary Mask tips are supported
+- high-level stateful `Painter` facade over `Screen` (`Canvas`, `Layer`, `RgbaImage`)
+- `image_compat` workflow (`open`, `load_from_memory`, `save`, `resize`, `thumbnail`, `rotate*`,
+  `flip*`, `overlay`, `replace`, `blur`, `invert`, `contrast`, `grayscale`, `brighten`)
+- `histogram`, `threshold`, `noise`, `mosaic`, and `drop_shadow` effects and analysis
 - affine transforms, layers and animation, filters, image loading through `wml2`, and optional
   OpenType/color-font rendering through `fontcore`
 

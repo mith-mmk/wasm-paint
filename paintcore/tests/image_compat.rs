@@ -333,14 +333,14 @@ fn rotations_and_flips_preserve_exact_pixels_including_hidden_rgb() {
 
 #[test]
 fn overlay_and_replace_clip_and_compose_correctly() {
-    let mut base = RgbaImage::from_raw(3, 3, vec![0, 0, 255, 255].repeat(9)).unwrap();
-    let top = RgbaImage::from_raw(2, 2, vec![255, 0, 0, 128].repeat(4)).unwrap();
+    let mut base = RgbaImage::from_raw(3, 3, [0, 0, 255, 255].repeat(9)).unwrap();
+    let top = RgbaImage::from_raw(2, 2, [255, 0, 0, 128].repeat(4)).unwrap();
     base.overlay(&top, -1, 1).unwrap();
     assert_eq!(base.get_pixel(0, 1).unwrap()[3], 255);
     assert!(base.get_pixel(0, 1).unwrap()[0] > 100);
     assert_eq!(base.get_pixel(1, 1), Some(&[0, 0, 255, 255]));
 
-    let mut base2 = RgbaImage::from_raw(3, 3, vec![0, 0, 255, 255].repeat(9)).unwrap();
+    let mut base2 = RgbaImage::from_raw(3, 3, [0, 0, 255, 255].repeat(9)).unwrap();
     base2.replace(&top, 2, 2).unwrap();
     assert_eq!(base2.get_pixel(2, 2), Some(&[255, 0, 0, 128]));
     base2.overlay(&top, 100, 100).unwrap();
