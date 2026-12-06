@@ -40,6 +40,10 @@ enum FilterType {
     Saturation,
     Brightness,
     AutoBrightness,
+    Threshold,
+    Noise,
+    Mosaic,
+    DropShadow,
     RGBCustom(Kernel),
     LUMCustom(Kernel),
     Unknown,
@@ -79,6 +83,10 @@ impl From<&str> for FilterType {
             "autoBrightness" | "auto_brightness" | "autoLevels" | "auto_levels" => {
                 FilterType::AutoBrightness
             }
+            "threshold" | "binarize" => FilterType::Threshold,
+            "noise" => FilterType::Noise,
+            "mosaic" | "pixelate" => FilterType::Mosaic,
+            "dropShadow" | "drop_shadow" | "dropshadow" => FilterType::DropShadow,
             "custom" => FilterType::RGBCustom(Kernel::empty()),
             "lumCustom" => FilterType::LUMCustom(Kernel::empty()),
             _ => FilterType::Unknown,
@@ -1189,6 +1197,34 @@ fn _filter(
             brightness_control(src, dest, option_or(&options, "brightness", 24.0))
         }
         FilterType::AutoBrightness => auto_brightness(src, dest),
+        FilterType::Threshold => threshold(
+            src,
+            dest,
+            option_or(&options, "threshold", 128.0)
+                .round()
+                .clamp(0.0, 255.0) as u8,
+        ),
+        FilterType::Noise => noise(
+            src,
+            dest,
+            option_or(&options, "amount", 24.0),
+            option_or(&options, "seed", 1.0).max(0.0) as u64,
+        ),
+        FilterType::Mosaic => mosaic(
+            src,
+            dest,
+            option_or(&options, "size", option_or(&options, "block_size", 8.0))
+                .round()
+                .max(1.0) as u32,
+        ),
+        FilterType::DropShadow => drop_shadow(
+            src,
+            dest,
+            option_or(&options, "offset_x", 4.0).round() as i32,
+            option_or(&options, "offset_y", 4.0).round() as i32,
+            option_or(&options, "radius", 2.0).round().max(0.0) as u32,
+            crate::paint::Color::rgba(0, 0, 0, 160),
+        ),
         FilterType::RGBCustom(kernel) => rgb_filter(src, dest, &kernel),
         FilterType::LUMCustom(kernel) => lum_filter(src, dest, &kernel),
         FilterType::Unknown => Err(std::io::Error::other("Unknown filter")),
@@ -1231,6 +1267,173 @@ pub fn filters(
         copy_to(&intermediate_dest, dest)?;
     }
 
+    Ok(())
+}
+
+/// Binarizes `src` into black/white based on luminance >= `level`, preserving alpha.
+fn common_dimensions(src: &dyn Screen, dest: &dyn Screen) -> (u32, u32) {
+    (
+        src.width().min(dest.width()),
+        src.height().min(dest.height()),
+    )
+}
+
+pub fn threshold(src: &dyn Screen, dest: &mut dyn Screen, level: u8) -> Result<(), Error> {
+    ensure_dest_initialized(src, dest)?;
+    let (width, height) = common_dimensions(src, dest);
+    let src_stride = src.width() as usize * 4;
+    let dest_stride = dest.width() as usize * 4;
+    let src_buf = src.buffer();
+    let dest_buf = dest.buffer_mut();
+    let level = level as f32;
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let si = y * src_stride + x * 4;
+            let di = y * dest_stride + x * 4;
+            let lum = 0.299 * src_buf[si] as f32
+                + 0.587 * src_buf[si + 1] as f32
+                + 0.114 * src_buf[si + 2] as f32;
+            let v = if lum >= level { 255 } else { 0 };
+            dest_buf[di] = v;
+            dest_buf[di + 1] = v;
+            dest_buf[di + 2] = v;
+            dest_buf[di + 3] = src_buf[si + 3];
+        }
+    }
+    Ok(())
+}
+
+/// Adds deterministic uniform RGB noise in `[-amount, +amount]`, preserving alpha.
+pub fn noise(src: &dyn Screen, dest: &mut dyn Screen, amount: f32, seed: u64) -> Result<(), Error> {
+    if !amount.is_finite() || amount < 0.0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "noise amount must be finite and non-negative",
+        ));
+    }
+    ensure_dest_initialized(src, dest)?;
+    let (width, height) = common_dimensions(src, dest);
+    let src_stride = src.width() as usize * 4;
+    let dest_stride = dest.width() as usize * 4;
+    let src_buf = src.buffer();
+    let dest_buf = dest.buffer_mut();
+    let mut state = if seed == 0 {
+        0x9e37_79b9_7f4a_7c15
+    } else {
+        seed
+    };
+    let mut next_signed = || -> f32 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let unit = ((state >> 40) as u32) as f32 / 16_777_215.0;
+        unit * 2.0 - 1.0
+    };
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let si = y * src_stride + x * 4;
+            let di = y * dest_stride + x * 4;
+            for c in 0..3 {
+                let val = (src_buf[si + c] as f32 + next_signed() * amount)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                dest_buf[di + c] = val;
+            }
+            dest_buf[di + 3] = src_buf[si + 3];
+        }
+    }
+    Ok(())
+}
+
+/// Pixelates `src` by averaging `block_size x block_size` tiles.
+pub fn mosaic(src: &dyn Screen, dest: &mut dyn Screen, block_size: u32) -> Result<(), Error> {
+    if block_size == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "mosaic block_size must be at least 1",
+        ));
+    }
+    ensure_dest_initialized(src, dest)?;
+    let (width, height) = common_dimensions(src, dest);
+    let src_stride = src.width() as usize * 4;
+    let dest_stride = dest.width() as usize * 4;
+    let src_buf = src.buffer();
+    let dest_buf = dest.buffer_mut();
+    let step = block_size as usize;
+    let w = width as usize;
+    let h = height as usize;
+
+    for by in (0..h).step_by(step) {
+        let y_end = (by + step).min(h);
+        for bx in (0..w).step_by(step) {
+            let x_end = (bx + step).min(w);
+            let mut sum = [0u64; 4];
+            let mut count = 0u64;
+            for y in by..y_end {
+                for x in bx..x_end {
+                    let si = y * src_stride + x * 4;
+                    for c in 0..4 {
+                        sum[c] += src_buf[si + c] as u64;
+                    }
+                    count += 1;
+                }
+            }
+            let avg = [
+                (sum[0] / count) as u8,
+                (sum[1] / count) as u8,
+                (sum[2] / count) as u8,
+                (sum[3] / count) as u8,
+            ];
+            for y in by..y_end {
+                for x in bx..x_end {
+                    let di = y * dest_stride + x * 4;
+                    dest_buf[di..di + 4].copy_from_slice(&avg);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Renders a feathered drop shadow from `src`'s alpha channel behind `src` into `dest`.
+pub fn drop_shadow(
+    src: &dyn Screen,
+    dest: &mut dyn Screen,
+    offset_x: i32,
+    offset_y: i32,
+    blur_radius: u32,
+    color: crate::paint::Color,
+) -> Result<(), Error> {
+    ensure_dest_initialized(src, dest)?;
+    let (width, height) = common_dimensions(src, dest);
+    let mut alpha_mask = crate::mask::Mask::try_new(width, height).map_err(Error::other)?;
+    let src_buf = src.buffer();
+    let src_stride = src.width() as usize * 4;
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let sx = x - offset_x;
+            let sy = y - offset_y;
+            if sx >= 0 && sy >= 0 && (sx as u32) < width && (sy as u32) < height {
+                let si = sy as usize * src_stride + sx as usize * 4;
+                alpha_mask.set(x, y, src_buf[si + 3]);
+            }
+        }
+    }
+    let shadow_mask = if blur_radius > 0 {
+        alpha_mask.feather(blur_radius)
+    } else {
+        alpha_mask
+    };
+    dest.clear();
+    crate::mask::fill_mask(
+        dest,
+        &shadow_mask,
+        0,
+        0,
+        &crate::paint::Paint::solid(color),
+        crate::composite::DrawOptions::default(),
+    );
+    crate::composite::composite_screen(src, dest, 0, 0, crate::composite::DrawOptions::default());
     Ok(())
 }
 

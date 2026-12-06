@@ -1,9 +1,11 @@
 use paintcore::canvas::Screen;
 use paintcore::color::{
-    auto_brightness, brightness_control, gamma_control, invert_crcb, saturation_control,
+    auto_brightness, brightness_control, gamma_control, histogram, invert_crcb, saturation_control,
 };
-use paintcore::filter::{filter, harris, object_extract};
+use paintcore::filter::{drop_shadow, filter, harris, mosaic, noise, object_extract, threshold};
 use paintcore::layer::Layer;
+use paintcore::paint::Color;
+use paintcore::painter::Painter;
 
 fn layer(width: u32, height: u32, pixels: &[[u8; 4]]) -> Layer {
     let buffer = pixels
@@ -144,7 +146,82 @@ fn filter_dispatch_exposes_notion_todo_filter_names() {
         "objectExtract",
         "cornerDetect",
         "harris",
+        "threshold",
+        "noise",
+        "mosaic",
+        "dropShadow",
     ] {
         filter(&src, &mut dest, name).unwrap();
     }
+}
+
+#[test]
+fn histogram_counts_channels_and_luminance() {
+    let src = layer(2, 1, &[[10, 20, 30, 255], [200, 200, 200, 128]]);
+    let hist = histogram(&src);
+    assert_eq!(hist.pixel_count, 2);
+    assert_eq!(hist.red[10], 1);
+    assert_eq!(hist.red[200], 1);
+    assert_eq!(hist.green[20], 1);
+    assert_eq!(hist.blue[30], 1);
+    assert_eq!(hist.alpha[255], 1);
+    assert_eq!(hist.alpha[128], 1);
+    assert_eq!(hist.luminance[200], 1);
+}
+
+#[test]
+fn threshold_noise_and_mosaic_transform_pixels() {
+    let src = layer(
+        2,
+        2,
+        &[
+            [20, 20, 20, 255],
+            [220, 220, 220, 180],
+            [40, 40, 40, 255],
+            [200, 200, 200, 255],
+        ],
+    );
+
+    let mut bin = Layer::tmp(2, 2);
+    threshold(&src, &mut bin, 128).unwrap();
+    assert_eq!(&bin.buffer()[0..4], &[0, 0, 0, 255]);
+    assert_eq!(&bin.buffer()[4..8], &[255, 255, 255, 180]);
+
+    let mut noisy = Layer::tmp(2, 2);
+    noise(&src, &mut noisy, 20.0, 42).unwrap();
+    assert_ne!(noisy.buffer(), src.buffer());
+    assert_eq!(noisy.buffer()[7], 180);
+    assert!(noise(&src, &mut noisy, -1.0, 1).is_err());
+
+    let mut pix = Layer::tmp(2, 2);
+    mosaic(&src, &mut pix, 2).unwrap();
+    assert_eq!(&pix.buffer()[0..4], &pix.buffer()[4..8]);
+    assert_eq!(&pix.buffer()[0..4], &pix.buffer()[12..16]);
+    assert!(mosaic(&src, &mut pix, 0).is_err());
+}
+
+#[test]
+fn drop_shadow_renders_offset_shadow_behind_foreground() {
+    let mut src = Layer::new("fg".to_string(), 16, 16);
+    Painter::new(&mut src)
+        .set_rgb(255, 0, 0)
+        .fill_rect(4, 4, 4, 4);
+
+    let mut dest = Layer::tmp(16, 16);
+    drop_shadow(&src, &mut dest, 3, 3, 1, Color::rgba(0, 0, 0, 200)).unwrap();
+
+    // Foreground stays red
+    assert_eq!(
+        Painter::new(&mut dest).pick(5, 5),
+        Some(Color::rgb(255, 0, 0))
+    );
+    // Shifted shadow area has dark alpha
+    let shadow_px = Painter::new(&mut dest).pick(8, 8).unwrap();
+    assert!(shadow_px.alpha > 0);
+    assert_eq!(shadow_px.red, 0);
+    // Far corner stays transparent
+    assert_eq!(
+        Painter::new(&mut dest).pick(0, 0),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
 }

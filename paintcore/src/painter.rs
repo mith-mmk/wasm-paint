@@ -15,7 +15,10 @@ use crate::circle::{
     ellipse_with_alpha,
 };
 use crate::clear::{clear as clear_screen, fillrect_with_alpha};
-use crate::color::{auto_brightness, brightness_control, gamma_control, saturation_control};
+use crate::color::{
+    Histogram, auto_brightness, brightness_control, gamma_control, histogram as compute_histogram,
+    saturation_control,
+};
 use crate::composite::{
     BlendMode, ClipMask, CompositeOp, DrawOptions, composite_screen, fill_rect_with_options,
 };
@@ -26,8 +29,9 @@ use crate::fill::{
     flood_mask_layers as compute_flood_mask_layers,
 };
 use crate::filter::{
-    blur as filter_blur, filter, filter_with_option, grayscale as filter_grayscale,
-    sharpness as filter_sharpness,
+    blur as filter_blur, drop_shadow as filter_drop_shadow, filter, filter_with_option,
+    grayscale as filter_grayscale, mosaic as filter_mosaic, noise as filter_noise,
+    sharpness as filter_sharpness, threshold as filter_threshold,
 };
 use crate::image::{ImageAlign, draw_image_fit_screen};
 use crate::image_compat::{ImageFormat, ImageResult, encode_screen_to_vec, write_screen_to};
@@ -856,6 +860,34 @@ impl<'a> Painter<'a> {
 
     pub fn auto_brightness(&mut self) -> Result<&mut Self, BoxError> {
         self.apply_in_place(auto_brightness)
+    }
+
+    pub fn histogram(&self) -> Histogram {
+        compute_histogram(self.screen)
+    }
+
+    pub fn threshold(&mut self, level: u8) -> Result<&mut Self, BoxError> {
+        self.apply_in_place(|src, dest| filter_threshold(src, dest, level))
+    }
+
+    pub fn noise(&mut self, amount: f32, seed: u64) -> Result<&mut Self, BoxError> {
+        self.apply_in_place(|src, dest| filter_noise(src, dest, amount, seed))
+    }
+
+    pub fn mosaic(&mut self, block_size: u32) -> Result<&mut Self, BoxError> {
+        self.apply_in_place(|src, dest| filter_mosaic(src, dest, block_size))
+    }
+
+    pub fn drop_shadow(
+        &mut self,
+        offset_x: i32,
+        offset_y: i32,
+        blur_radius: u32,
+        color: Color,
+    ) -> Result<&mut Self, BoxError> {
+        self.apply_in_place(|src, dest| {
+            filter_drop_shadow(src, dest, offset_x, offset_y, blur_radius, color)
+        })
     }
 
     // ---- Encoding & saving ----
