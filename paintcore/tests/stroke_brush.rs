@@ -461,3 +461,157 @@ fn brush_tip_constructors_and_nonfinite_samples_are_safe() {
             .is_empty()
     );
 }
+
+#[test]
+fn calligraphy_and_bristle_tips_produce_expected_coverage() {
+    let flat = BrushTip::calligraphy(12, 3, 0.0);
+    let angled = BrushTip::calligraphy(12, 3, std::f32::consts::FRAC_PI_4);
+    assert!(!flat.mask().is_empty());
+    assert_ne!(flat.mask().coverage(), angled.mask().coverage());
+
+    let bristle_a = BrushTip::bristle(16, 12, 77);
+    let bristle_b = BrushTip::bristle(16, 12, 77);
+    assert_eq!(bristle_a.mask().coverage(), bristle_b.mask().coverage());
+    assert!(bristle_a.mask().coverage().iter().any(|&v| v > 0));
+    assert!(bristle_a.mask().coverage().iter().any(|&v| v == 0));
+}
+
+#[test]
+fn brush_stabilizer_smooths_jittery_samples() {
+    let tip = BrushTip::circle(4);
+    let mut raw = BrushStroke::new(
+        tip.clone(),
+        BrushSettings {
+            size: 4.0,
+            spacing: 0.5,
+            stabilizer: 0.0,
+            ..BrushSettings::default()
+        },
+        1,
+    );
+    let mut smooth = BrushStroke::new(
+        tip,
+        BrushSettings {
+            size: 4.0,
+            spacing: 0.5,
+            stabilizer: 0.8,
+            ..BrushSettings::default()
+        },
+        1,
+    );
+
+    let inputs = [
+        StrokeSample::new(0.0, 10.0, 1.0, 0.0),
+        StrokeSample::new(10.0, 20.0, 1.0, 10.0),
+        StrokeSample::new(20.0, 0.0, 1.0, 20.0),
+    ];
+    let mut raw_dabs = Vec::new();
+    let mut smooth_dabs = Vec::new();
+    for s in inputs {
+        raw_dabs.extend(raw.push_sample(s));
+        smooth_dabs.extend(smooth.push_sample(s));
+    }
+    let raw_max_y = raw_dabs
+        .iter()
+        .map(|d| d.y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let smooth_max_y = smooth_dabs
+        .iter()
+        .map(|d| d.y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(smooth_max_y < raw_max_y);
+}
+
+#[test]
+fn brush_tilt_deforms_dab_footprint() {
+    let mut flat_layer = Layer::new("flat".to_string(), 32, 32);
+    let mut tilted_layer = Layer::new("tilted".to_string(), 32, 32);
+    let settings = BrushSettings {
+        size: 8.0,
+        tilt_sensitivity: 1.5,
+        ..BrushSettings::default()
+    };
+    let paint = Paint::solid(Color::rgb(255, 0, 0));
+
+    let mut flat_stroke = BrushStroke::new(BrushTip::circle(8), settings.clone(), 1);
+    flat_stroke.draw_sample(
+        &mut flat_layer,
+        StrokeSample::new(16.0, 16.0, 1.0, 0.0),
+        &paint,
+        DrawOptions::default(),
+    );
+
+    let mut tilted_stroke = BrushStroke::new(BrushTip::circle(8), settings, 1);
+    let mut tilted_sample = StrokeSample::new(16.0, 16.0, 1.0, 0.0);
+    tilted_sample.tilt_x = 1.0;
+    tilted_stroke.draw_sample(
+        &mut tilted_layer,
+        tilted_sample,
+        &paint,
+        DrawOptions::default(),
+    );
+
+    // Tilting along X stretches footprint horizontally past the upright circle radius (4px -> >5px)
+    assert_eq!(flat_layer.buffer()[(16 * 32 + 23) * 4 + 3], 0);
+    assert!(tilted_layer.buffer()[(16 * 32 + 23) * 4 + 3] > 0);
+}
+
+#[test]
+fn smudge_and_wet_mix_modes_blend_canvas_colors() {
+    // Smudge: drag red from x=4 into white at x=16
+    let mut smudge_layer = Layer::new("smudge".to_string(), 32, 16);
+    Painter::new(&mut smudge_layer)
+        .clear_color(Color::rgb(255, 255, 255))
+        .set_rgb(255, 0, 0)
+        .fill_rect(0, 0, 10, 16);
+
+    let mut smudge = BrushStroke::new(
+        BrushTip::circle(6),
+        BrushSettings {
+            size: 6.0,
+            spacing: 0.25,
+            mode: BrushMode::Smudge { strength: 0.8 },
+            ..BrushSettings::default()
+        },
+        1,
+    );
+    let unused_paint = Paint::solid(Color::rgb(0, 0, 0));
+    smudge.draw_sample(
+        &mut smudge_layer,
+        StrokeSample::new(5.0, 8.0, 1.0, 0.0),
+        &unused_paint,
+        DrawOptions::default(),
+    );
+    smudge.draw_sample(
+        &mut smudge_layer,
+        StrokeSample::new(15.0, 8.0, 1.0, 10.0),
+        &unused_paint,
+        DrawOptions::default(),
+    );
+    let dragged = Painter::new(&mut smudge_layer).pick(14, 8).unwrap();
+    assert!(dragged.red > dragged.green);
+
+    // WetMix: blue paint over yellow canvas produces greenish mix (not pure blue)
+    let mut wet_layer = Layer::new("wet".to_string(), 16, 16);
+    Painter::new(&mut wet_layer).clear_color(Color::rgb(255, 255, 0));
+    let mut wet = BrushStroke::new(
+        BrushTip::circle(6),
+        BrushSettings {
+            size: 6.0,
+            mode: BrushMode::WetMix {
+                mix: 0.5,
+                load: 0.5,
+            },
+            ..BrushSettings::default()
+        },
+        1,
+    );
+    wet.draw_sample(
+        &mut wet_layer,
+        StrokeSample::new(8.0, 8.0, 1.0, 0.0),
+        &Paint::solid(Color::rgb(0, 0, 255)),
+        DrawOptions::default(),
+    );
+    let mixed = Painter::new(&mut wet_layer).pick(8, 8).unwrap();
+    assert!(mixed.red > 50 && mixed.green > 50 && mixed.blue > 50);
+}
