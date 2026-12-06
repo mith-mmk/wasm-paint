@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0 - 2026-12-06
+
+- Update dependencies to `wml2` `0.1.0` and optional `fontcore` `0.1.0`.
+- Upgrade workspace crates to Rust `edition = "2024"` and clean up 0.1.0 public API:
+  add `#[non_exhaustive]` to extensible public enums, rename `avarage_kernel` to
+  `average_kernel`, and remove `pub fn test()`.
+- Add the high-level stateful `Painter` facade over `Screen` (`Canvas`, `Layer`,
+  and `RgbaImage`) and implement `Screen` for `RgbaImage`.
+- Expand `image_compat::RgbaImage` with `save`, `save_with_format`, `resize`,
+  `thumbnail`, `rotate90`/`180`/`270`, `fliph`/`flipv`, `overlay`, `replace`,
+  `blur`, `invert`, and `contrast`.
+- Add gap-closing (`FloodOptions::gap_closing`) and multi-layer flood masks
+  (`flood_mask_layers`, `Canvas::flood_mask`, `Painter::flood_fill_layers`).
+- Enhance the brush engine with stroke stabilization (`BrushSettings::stabilizer`),
+  tilt deformation (`BrushSettings::tilt_sensitivity`, `aspect`), `BrushMode`
+  (`Normal`, `Smudge`, `WetMix`), and `BrushTip::calligraphy` / `BrushTip::bristle`.
+- Add `color::histogram` (`Histogram`) and `filter::{threshold, noise, mosaic, drop_shadow}`
+  with filter dispatch and `Painter` methods.
+- Expose 0.1.0 flood, brush, effect, and histogram APIs on `wasm-paint`'s `Universe`.
+
 ## 0.0.35 - 2026-11-22
 
 - Update optional `fontcore` dependency to `0.0.22`.

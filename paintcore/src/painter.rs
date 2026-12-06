@@ -19,9 +19,7 @@ use crate::color::{
     Histogram, auto_brightness, brightness_control, gamma_control, histogram as compute_histogram,
     saturation_control,
 };
-use crate::composite::{
-    BlendMode, ClipMask, CompositeOp, DrawOptions, composite_screen, fill_rect_with_options,
-};
+use crate::composite::{BlendMode, ClipMask, CompositeOp, DrawOptions, composite_screen};
 use crate::draw::draw_over_screen_with_alpha;
 type BoxError = Box<dyn std::error::Error>;
 use crate::fill::{
@@ -38,7 +36,7 @@ use crate::image_compat::{ImageFormat, ImageResult, encode_screen_to_vec, write_
 use crate::layer::Layer;
 use crate::line::{line_antialias, line_with_alpha, line_with_pen};
 use crate::mask::{Mask, fill_mask};
-use crate::paint::{Color, Paint};
+use crate::paint::{Color, Paint, fill_paint_rect};
 use crate::path::{
     Command, FillRule, StrokeCap, StrokeJoin, StrokeStyle, draw as draw_path_commands, fill_path,
     stroke_path,
@@ -272,15 +270,15 @@ impl<'a> Painter<'a> {
         self
     }
 
-    /// Fills a rectangle using the active color and [`DrawOptions`].
+    /// Fills a rectangle using the active [`Paint`] and [`DrawOptions`].
     pub fn fill_rect(&mut self, x: i32, y: i32, width: u32, height: u32) -> &mut Self {
-        fill_rect_with_options(
+        fill_paint_rect(
             self.screen,
             x,
             y,
             width,
             height,
-            self.color,
+            &self.paint,
             self.draw_options,
         );
         self

@@ -2671,7 +2671,6 @@ impl Universe {
         F: FnOnce(&dyn Screen, &mut dyn Screen) -> Result<(), std::io::Error>,
     {
         if canvas_in == 0 && canvas_out == 0 {
-            let _ = Painter::new(&mut self.canvas).apply_filter("copy");
             let mut snapshot = Layer::tmp(self.canvas.width(), self.canvas.height());
             snapshot.buffer_mut().copy_from_slice(self.canvas.buffer());
             let _ = op(&snapshot, &mut self.canvas);
