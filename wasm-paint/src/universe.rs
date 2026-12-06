@@ -1436,6 +1436,7 @@ impl Universe {
                         opacity: pressure_opacity,
                         flow: pressure_flow,
                     },
+                    ..BrushSettings::default()
                 },
                 seed as u64,
             ),
