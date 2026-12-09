@@ -5,13 +5,13 @@ type Error = Box<dyn std::error::Error>;
 
 use crate::{
     affine::InterpolationAlgorithm,
-    composite::blend_pixel,
+    composite::{BlendMode, CompositeOp, blend_pixel},
     draw::draw_over_screen_with_alpha,
     error::Error as PaintError,
     image,
     layer::Layer,
     line,
-    mask::{Mask, fill_mask_with_paint_bounds},
+    mask::Mask,
     paint::{Paint, PaintBounds},
     prelude::{DrawOptions, Screen},
     spline,
@@ -1221,46 +1221,6 @@ fn coverage_bounds(bounds: &GlyphBounds) -> Option<(i32, i32, u32, u32)> {
     coverage_bounds_for_target(bounds, None)
 }
 
-fn accumulate_coverage_span(
-    coverage: &mut [f32],
-    width: u32,
-    height: u32,
-    start_x: f32,
-    end_x: f32,
-    y: i32,
-    row_weight: f32,
-) {
-    if start_x >= end_x || y < 0 || y >= height as i32 {
-        return;
-    }
-
-    let width = width as i32;
-    let start = start_x.floor() as i32;
-    let end = end_x.ceil() as i32 - 1;
-    if start > end {
-        return;
-    }
-
-    let start = start.clamp(0, width - 1);
-    let end = end.clamp(0, width - 1);
-    if start > end {
-        return;
-    }
-
-    let row_offset = y as usize * width as usize;
-    for x in start..=end {
-        let pixel_start = x as f32;
-        let pixel_end = pixel_start + 1.0;
-        let overlap = pixel_end.min(end_x) - pixel_start.max(start_x);
-        if overlap <= 0.0 {
-            continue;
-        }
-
-        let index = row_offset + x as usize;
-        coverage[index] += overlap.clamp(0.0, 1.0) * row_weight;
-    }
-}
-
 fn blend_coverage_pixel(screen: &mut dyn Screen, x: i32, y: i32, color: u32, coverage: f32) {
     if x < 0 || y < 0 || x >= screen.width() as i32 || y >= screen.height() as i32 {
         return;
@@ -1304,118 +1264,249 @@ fn blend_coverage_pixel(screen: &mut dyn Screen, x: i32, y: i32, color: u32, cov
     buf[pos + 3] = alpha;
 }
 
+fn contour_bounds(contours: &[Vec<(f32, f32)>]) -> Option<GlyphBounds> {
+    let mut iter = contours.iter().flat_map(|points| points.iter().copied());
+    let first = iter.next()?;
+    let mut bounds = GlyphBounds {
+        min_x: first.0,
+        min_y: first.1,
+        max_x: first.0,
+        max_y: first.1,
+    };
+    for (x, y) in iter {
+        bounds.min_x = bounds.min_x.min(x);
+        bounds.min_y = bounds.min_y.min(y);
+        bounds.max_x = bounds.max_x.max(x);
+        bounds.max_y = bounds.max_y.max(y);
+    }
+    Some(bounds)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PreparedFillEdge {
+    x0: f32,
+    y0: f32,
+    dx: f32,
+    y_min: f32,
+    y_max: f32,
+    inv_dy: f32,
+    direction: i32,
+    is_vertical: bool,
+}
+
+impl PreparedFillEdge {
+    fn from_edge(edge: Edge, origin_x: i32, origin_y: i32) -> Self {
+        let x0 = edge.x0 - origin_x as f32;
+        let y0 = edge.y0 - origin_y as f32;
+        let x1 = edge.x1 - origin_x as f32;
+        let y1 = edge.y1 - origin_y as f32;
+        let dx = x1 - x0;
+        Self {
+            x0,
+            y0,
+            dx,
+            y_min: y0.min(y1),
+            y_max: y0.max(y1),
+            inv_dy: 1.0 / (y1 - y0),
+            direction: edge.winding,
+            is_vertical: dx.abs() <= 1.0e-6,
+        }
+    }
+}
+
+#[derive(Default)]
+struct FillRowScratch {
+    active_edges: Vec<PreparedFillEdge>,
+    intersections: Vec<(f32, i32)>,
+    grouped: Vec<(f32, i32)>,
+}
+
+#[inline]
+fn accumulate_row_span(row: &mut [f32], start_x: f32, end_x: f32, row_weight: f32) {
+    if start_x >= end_x || row.is_empty() {
+        return;
+    }
+    let sx = start_x.max(0.0);
+    let ex = end_x.min(row.len() as f32);
+    if sx >= ex {
+        return;
+    }
+    let first = (sx.floor() as usize).min(row.len() - 1);
+    let last = ((ex.ceil() as usize).saturating_sub(1)).min(row.len() - 1);
+    if first == last {
+        let overlap = (ex.min((first + 1) as f32) - sx.max(first as f32)).clamp(0.0, 1.0);
+        if overlap > 0.0 {
+            row[first] += overlap * row_weight;
+        }
+        return;
+    }
+    let left_overlap = ((first + 1) as f32 - sx).clamp(0.0, 1.0);
+    if left_overlap > 0.0 {
+        row[first] += left_overlap * row_weight;
+    }
+    for cell in &mut row[(first + 1)..last] {
+        *cell += row_weight;
+    }
+    let right_overlap = (ex - last as f32).clamp(0.0, 1.0);
+    if right_overlap > 0.0 {
+        row[last] += right_overlap * row_weight;
+    }
+}
+
+fn accumulate_scanline_intersections(
+    row_coverage: &mut [f32],
+    rule: FillRule,
+    row_weight: f32,
+    intersections: &mut Vec<(f32, i32)>,
+    grouped: &mut Vec<(f32, i32)>,
+) {
+    if intersections.is_empty() {
+        return;
+    }
+    intersections.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    match rule {
+        FillRule::EvenOdd => {
+            let mut i = 0;
+            while i + 1 < intersections.len() {
+                accumulate_row_span(
+                    row_coverage,
+                    intersections[i].0,
+                    intersections[i + 1].0,
+                    row_weight,
+                );
+                i += 2;
+            }
+        }
+        FillRule::NonZero => {
+            grouped.clear();
+            for &(x, delta) in intersections.iter() {
+                if let Some(last) = grouped.last_mut() {
+                    if (last.0 - x).abs() <= 0.001 {
+                        last.1 += delta;
+                        continue;
+                    }
+                }
+                grouped.push((x, delta));
+            }
+
+            let mut winding = 0;
+            let mut start_x = None;
+            for &(x, delta) in grouped.iter() {
+                let previous = winding;
+                winding += delta;
+                if previous == 0 && winding != 0 {
+                    start_x = Some(x);
+                } else if previous != 0 && winding == 0 {
+                    if let Some(sx) = start_x.take() {
+                        accumulate_row_span(row_coverage, sx, x, row_weight);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn rasterize_fill_row(
+    y: u32,
+    edges: &[PreparedFillEdge],
+    rule: FillRule,
+    scratch: &mut FillRowScratch,
+    row_coverage: &mut [f32],
+) -> bool {
+    let row_top = y as f32;
+    let row_bottom = (y + 1) as f32;
+    scratch.active_edges.clear();
+    for &edge in edges {
+        if edge.y_min < row_bottom && edge.y_max > row_top {
+            scratch.active_edges.push(edge);
+        }
+    }
+    if scratch.active_edges.is_empty() {
+        return false;
+    }
+
+    row_coverage.fill(0.0);
+
+    let all_vertical_full_row = scratch
+        .active_edges
+        .iter()
+        .all(|edge| edge.is_vertical && edge.y_min <= row_top && edge.y_max >= row_bottom);
+
+    if all_vertical_full_row {
+        scratch.intersections.clear();
+        for edge in &scratch.active_edges {
+            scratch.intersections.push((edge.x0, edge.direction));
+        }
+        accumulate_scanline_intersections(
+            row_coverage,
+            rule,
+            1.0,
+            &mut scratch.intersections,
+            &mut scratch.grouped,
+        );
+        return true;
+    }
+
+    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+    for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
+        let scan_y = row_top + (subpixel_index as f32 + 0.5) / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+        scratch.intersections.clear();
+        for edge in &scratch.active_edges {
+            if scan_y < edge.y_min || scan_y >= edge.y_max {
+                continue;
+            }
+            let x = if edge.is_vertical {
+                edge.x0
+            } else {
+                edge.x0 + edge.dx * ((scan_y - edge.y0) * edge.inv_dy)
+            };
+            scratch.intersections.push((x, edge.direction));
+        }
+        accumulate_scanline_intersections(
+            row_coverage,
+            rule,
+            row_weight,
+            &mut scratch.intersections,
+            &mut scratch.grouped,
+        );
+    }
+
+    true
+}
+
+fn prepare_fill_edges(
+    contours: &[Vec<(f32, f32)>],
+    target_size: Option<(u32, u32)>,
+) -> Option<(i32, i32, u32, u32, Vec<PreparedFillEdge>)> {
+    let bounds = contour_bounds(contours)?;
+    let (origin_x, origin_y, width, height) = coverage_bounds_for_target(&bounds, target_size)?;
+    let edges = contour_edges(contours);
+    if edges.is_empty() {
+        return None;
+    }
+    let prepared = edges
+        .into_iter()
+        .map(|edge| PreparedFillEdge::from_edge(edge, origin_x, origin_y))
+        .collect();
+    Some((origin_x, origin_y, width, height, prepared))
+}
+
 fn rasterize_fill_coverage(
     contours: &[Vec<(f32, f32)>],
     rule: FillRule,
     target_size: Option<(u32, u32)>,
 ) -> Option<CoverageMask> {
-    let bounds = subpath_bounds(
-        &contours
-            .iter()
-            .cloned()
-            .map(|points| FlattenedSubpath {
-                points,
-                closed: false,
-            })
-            .collect::<Vec<_>>(),
-    )?;
-    let (origin_x, origin_y, width, height) = coverage_bounds_for_target(&bounds, target_size)?;
-
-    let edges = contour_edges(contours);
-    if edges.is_empty() {
-        return None;
-    }
-
-    let translated_edges: Vec<Edge> = edges
-        .into_iter()
-        .map(|edge| Edge {
-            x0: edge.x0 - origin_x as f32,
-            y0: edge.y0 - origin_y as f32,
-            x1: edge.x1 - origin_x as f32,
-            y1: edge.y1 - origin_y as f32,
-            winding: edge.winding,
-        })
-        .collect();
-
-    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+    let (origin_x, origin_y, width, height, prepared_edges) =
+        prepare_fill_edges(contours, target_size)?;
     let mut coverage = vec![0.0_f32; width as usize * height as usize];
+    let mut scratch = FillRowScratch::default();
+    let stride = width as usize;
 
-    for y in 0..height as i32 {
-        for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
-            let scan_y =
-                y as f32 + (subpixel_index as f32 + 0.5) / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-            let mut intersections = Vec::new();
-
-            for edge in &translated_edges {
-                let y_min = edge.y0.min(edge.y1);
-                let y_max = edge.y0.max(edge.y1);
-                if scan_y < y_min || scan_y >= y_max {
-                    continue;
-                }
-
-                let t = (scan_y - edge.y0) / (edge.y1 - edge.y0);
-                let x = edge.x0 + (edge.x1 - edge.x0) * t;
-                intersections.push((x, edge.winding));
-            }
-
-            if intersections.is_empty() {
-                continue;
-            }
-
-            intersections.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
-
-            match rule {
-                FillRule::EvenOdd => {
-                    let mut i = 0;
-                    while i + 1 < intersections.len() {
-                        accumulate_coverage_span(
-                            &mut coverage,
-                            width,
-                            height,
-                            intersections[i].0,
-                            intersections[i + 1].0,
-                            y,
-                            row_weight,
-                        );
-                        i += 2;
-                    }
-                }
-                FillRule::NonZero => {
-                    let mut grouped: Vec<(f32, i32)> = Vec::with_capacity(intersections.len());
-                    for (x, delta) in intersections {
-                        if let Some(last) = grouped.last_mut() {
-                            if (last.0 - x).abs() <= 0.001 {
-                                last.1 += delta;
-                                continue;
-                            }
-                        }
-                        grouped.push((x, delta));
-                    }
-
-                    let mut winding = 0;
-                    let mut start_x = None;
-                    for (x, delta) in grouped {
-                        let previous = winding;
-                        winding += delta;
-                        if previous == 0 && winding != 0 {
-                            start_x = Some(x);
-                        } else if previous != 0 && winding == 0 {
-                            if let Some(start_x) = start_x.take() {
-                                accumulate_coverage_span(
-                                    &mut coverage,
-                                    width,
-                                    height,
-                                    start_x,
-                                    x,
-                                    y,
-                                    row_weight,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    for y in 0..height {
+        let row_offset = y as usize * stride;
+        let row_slice = &mut coverage[row_offset..row_offset + stride];
+        rasterize_fill_row(y, &prepared_edges, rule, &mut scratch, row_slice);
     }
 
     Some(CoverageMask {
@@ -1460,13 +1551,101 @@ fn clamp_local_range(
     (lo <= hi).then_some((lo, hi))
 }
 
-#[inline]
-fn rasterize_segment_bits(
-    hit_bits: &mut [u32],
+const STROKE_TILE_SHIFT: usize = 4;
+const STROKE_TILE_SIZE: usize = 1 << STROKE_TILE_SHIFT;
+const STROKE_TILE_MASK: usize = STROKE_TILE_SIZE - 1;
+const STROKE_TILE_AREA: usize = STROKE_TILE_SIZE * STROKE_TILE_SIZE;
+
+struct SparseStrokeBits {
     origin_x: i32,
     origin_y: i32,
     width: u32,
     height: u32,
+    tiles_x: usize,
+    tile_indices: Vec<u32>,
+    tiles: Vec<(u32, u32, [u32; STROKE_TILE_AREA])>,
+}
+
+impl SparseStrokeBits {
+    fn new(origin_x: i32, origin_y: i32, width: u32, height: u32) -> Self {
+        let tiles_x = (width as usize).div_ceil(STROKE_TILE_SIZE);
+        let tiles_y = (height as usize).div_ceil(STROKE_TILE_SIZE);
+        Self {
+            origin_x,
+            origin_y,
+            width,
+            height,
+            tiles_x,
+            tile_indices: vec![u32::MAX; tiles_x * tiles_y],
+            tiles: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn get_bits(&self, x: usize, y: usize) -> u32 {
+        let tx = x >> STROKE_TILE_SHIFT;
+        let ty = y >> STROKE_TILE_SHIFT;
+        let idx = self.tile_indices[ty * self.tiles_x + tx];
+        if idx == u32::MAX {
+            0
+        } else {
+            let local = ((y & STROKE_TILE_MASK) << STROKE_TILE_SHIFT) | (x & STROKE_TILE_MASK);
+            self.tiles[idx as usize].2[local]
+        }
+    }
+
+    #[inline]
+    fn set_bits(&mut self, x: usize, y: usize, bits: u32) {
+        let tx = x >> STROKE_TILE_SHIFT;
+        let ty = y >> STROKE_TILE_SHIFT;
+        let grid_idx = ty * self.tiles_x + tx;
+        let tile_idx = self.tile_indices[grid_idx];
+        let tile = if tile_idx != u32::MAX {
+            &mut self.tiles[tile_idx as usize].2
+        } else {
+            let new_idx = self.tiles.len() as u32;
+            self.tile_indices[grid_idx] = new_idx;
+            self.tiles
+                .push((tx as u32, ty as u32, [0u32; STROKE_TILE_AREA]));
+            &mut self.tiles[new_idx as usize].2
+        };
+        let local = ((y & STROKE_TILE_MASK) << STROKE_TILE_SHIFT) | (x & STROKE_TILE_MASK);
+        tile[local] = bits;
+    }
+
+    fn into_coverage_mask(self) -> CoverageMask {
+        let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+        let stride = self.width as usize;
+        let mut coverage = vec![0.0_f32; stride * self.height as usize];
+        for &(tx, ty, ref tile_bits) in &self.tiles {
+            let tile_x = (tx as usize) << STROKE_TILE_SHIFT;
+            let tile_y = (ty as usize) << STROKE_TILE_SHIFT;
+            let max_ly = (self.height as usize - tile_y).min(STROKE_TILE_SIZE);
+            let max_lx = (stride - tile_x).min(STROKE_TILE_SIZE);
+            for ly in 0..max_ly {
+                let dst_row = (tile_y + ly) * stride + tile_x;
+                let tile_row = ly << STROKE_TILE_SHIFT;
+                for lx in 0..max_lx {
+                    let bits = tile_bits[tile_row | lx];
+                    if bits != 0 {
+                        coverage[dst_row + lx] = bits.count_ones() as f32 * row_weight;
+                    }
+                }
+            }
+        }
+        CoverageMask {
+            origin_x: self.origin_x,
+            origin_y: self.origin_y,
+            width: self.width,
+            height: self.height,
+            coverage,
+        }
+    }
+}
+
+#[inline]
+fn rasterize_segment_bits(
+    hit_bits: &mut SparseStrokeBits,
     start: (f32, f32),
     dx: f32,
     dy: f32,
@@ -1475,6 +1654,10 @@ fn rasterize_segment_bits(
     radius: f32,
     mut covers: impl FnMut((f32, f32)) -> bool,
 ) {
+    let origin_x = hit_bits.origin_x;
+    let origin_y = hit_bits.origin_y;
+    let width = hit_bits.width;
+    let height = hit_bits.height;
     let seg_y0 = start.1 + min_t * dy;
     let seg_y1 = start.1 + max_t * dy;
     let pad = radius + 1.0;
@@ -1486,7 +1669,6 @@ fn rasterize_segment_bits(
     ) else {
         return;
     };
-    let row_stride = width as usize;
     let near_horizontal = dy.abs() <= 1.0e-4;
     let inv_dy = if near_horizontal { 0.0 } else { 1.0 / dy };
     let full_x0 = start.0 + min_t * dx;
@@ -1510,13 +1692,14 @@ fn rasterize_segment_bits(
         let Some((x_start, x_end)) = clamp_local_range(min_x, max_x, origin_x, width) else {
             continue;
         };
-        let row_offset = y as usize * row_stride;
+        let y_usize = y as usize;
         for x in x_start..=x_end {
-            let idx = row_offset + x as usize;
-            let mut bits = hit_bits[idx];
-            if bits == u32::MAX {
+            let x_usize = x as usize;
+            let prev_bits = hit_bits.get_bits(x_usize, y_usize);
+            if prev_bits == u32::MAX {
                 continue;
             }
+            let mut bits = prev_bits;
             let sample_x = origin_x as f32 + x as f32 + 0.5;
             for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
                 let bit = 1u32 << subpixel_index;
@@ -1529,7 +1712,9 @@ fn rasterize_segment_bits(
                     bits |= bit;
                 }
             }
-            hit_bits[idx] = bits;
+            if bits != prev_bits {
+                hit_bits.set_bits(x_usize, y_usize, bits);
+            }
         }
     }
 }
@@ -1552,48 +1737,23 @@ fn rasterize_stroke_coverage(
         return None;
     }
 
-    let mut hit_bits = vec![0u32; width as usize * height as usize];
+    let mut hit_bits = SparseStrokeBits::new(origin_x, origin_y, width, height);
     for (start, end) in segments {
         let dx = end.0 - start.0;
         let dy = end.1 - start.1;
         let length_sq = dx * dx + dy * dy;
-        rasterize_segment_bits(
-            &mut hit_bits,
-            origin_x,
-            origin_y,
-            width,
-            height,
-            start,
-            dx,
-            dy,
-            0.0,
-            1.0,
-            radius,
-            |sample| {
-                if length_sq <= f32::EPSILON {
-                    dist_sq(sample, start) <= radius_sq
-                } else {
-                    let t = (((sample.0 - start.0) * dx + (sample.1 - start.1) * dy) / length_sq)
-                        .clamp(0.0, 1.0);
-                    dist_sq(sample, (start.0 + t * dx, start.1 + t * dy)) <= radius_sq
-                }
-            },
-        );
+        rasterize_segment_bits(&mut hit_bits, start, dx, dy, 0.0, 1.0, radius, |sample| {
+            if length_sq <= f32::EPSILON {
+                dist_sq(sample, start) <= radius_sq
+            } else {
+                let t = (((sample.0 - start.0) * dx + (sample.1 - start.1) * dy) / length_sq)
+                    .clamp(0.0, 1.0);
+                dist_sq(sample, (start.0 + t * dx, start.1 + t * dy)) <= radius_sq
+            }
+        });
     }
 
-    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-    let coverage = hit_bits
-        .into_iter()
-        .map(|bits| bits.count_ones() as f32 * row_weight)
-        .collect();
-
-    Some(CoverageMask {
-        origin_x,
-        origin_y,
-        width,
-        height,
-        coverage,
-    })
+    Some(hit_bits.into_coverage_mask())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2064,7 +2224,7 @@ fn rasterize_styled_stroke_bits(
     subpaths: &[FlattenedSubpath],
     style: &StrokeStyle,
     target_size: Option<(u32, u32)>,
-) -> Option<(i32, i32, u32, u32, Vec<u32>)> {
+) -> Option<SparseStrokeBits> {
     const { assert!(GLYPH_AA_SUBPIXEL_ROW_COUNT == 32) };
     if !style.width.is_finite() || style.width <= 0.0 {
         return None;
@@ -2087,17 +2247,13 @@ fn rasterize_styled_stroke_bits(
         return None;
     }
 
-    let mut hit_bits = vec![0u32; width as usize * height as usize];
+    let mut hit_bits = SparseStrokeBits::new(origin_x, origin_y, width, height);
     for segment in segments {
         let Some(prepared) = PreparedStrokeSegment::new(segment, radius, style.cap) else {
             continue;
         };
         rasterize_segment_bits(
             &mut hit_bits,
-            origin_x,
-            origin_y,
-            width,
-            height,
             prepared.start,
             prepared.dx,
             prepared.dy,
@@ -2108,7 +2264,6 @@ fn rasterize_styled_stroke_bits(
         );
     }
 
-    let row_stride = width as usize;
     for (previous, vertex, next) in joins {
         let Some(join) = PreparedStrokeJoin::new(previous, vertex, next, radius, style) else {
             continue;
@@ -2122,13 +2277,14 @@ fn rasterize_styled_stroke_bits(
         };
         for y in y_start..=y_end {
             let world_y = origin_y as f32 + y as f32;
-            let row_offset = y as usize * row_stride;
+            let y_usize = y as usize;
             for x in x_start..=x_end {
-                let idx = row_offset + x as usize;
-                let mut bits = hit_bits[idx];
-                if bits == u32::MAX {
+                let x_usize = x as usize;
+                let prev_bits = hit_bits.get_bits(x_usize, y_usize);
+                if prev_bits == u32::MAX {
                     continue;
                 }
+                let mut bits = prev_bits;
                 let sample_x = origin_x as f32 + x as f32 + 0.5;
                 for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
                     let bit = 1u32 << subpixel_index;
@@ -2141,12 +2297,14 @@ fn rasterize_styled_stroke_bits(
                         bits |= bit;
                     }
                 }
-                hit_bits[idx] = bits;
+                if bits != prev_bits {
+                    hit_bits.set_bits(x_usize, y_usize, bits);
+                }
             }
         }
     }
 
-    Some((origin_x, origin_y, width, height, hit_bits))
+    Some(hit_bits)
 }
 
 fn rasterize_styled_stroke_coverage(
@@ -2154,20 +2312,8 @@ fn rasterize_styled_stroke_coverage(
     style: &StrokeStyle,
     target_size: Option<(u32, u32)>,
 ) -> Option<CoverageMask> {
-    let (origin_x, origin_y, width, height, hit_bits) =
-        rasterize_styled_stroke_bits(subpaths, style, target_size)?;
-    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-    let coverage = hit_bits
-        .into_iter()
-        .map(|bits| bits.count_ones() as f32 * row_weight)
-        .collect();
-    Some(CoverageMask {
-        origin_x,
-        origin_y,
-        width,
-        height,
-        coverage,
-    })
+    rasterize_styled_stroke_bits(subpaths, style, target_size)
+        .map(SparseStrokeBits::into_coverage_mask)
 }
 
 fn coverage_mask_to_surface(mask: CoverageMask, width: u32, height: u32) -> Mask {
@@ -2201,9 +2347,37 @@ pub fn rasterize_path_mask(
     }
     let subpaths = flatten_commands(commands, offset_x, offset_y);
     let contours = subpaths_to_fill_contours(&subpaths);
-    rasterize_fill_coverage(&contours, fill_rule, Some((width, height)))
-        .map(|mask| coverage_mask_to_surface(mask, width, height))
-        .unwrap_or_else(|| Mask::new(width, height))
+    let Some((origin_x, origin_y, mask_w, mask_h, prepared_edges)) =
+        prepare_fill_edges(&contours, Some((width, height)))
+    else {
+        return Mask::new(width, height);
+    };
+
+    let mut result = Mask::new(width, height);
+    let mut row_coverage = vec![0.0_f32; mask_w as usize];
+    let mut scratch = FillRowScratch::default();
+    for y in 0..mask_h {
+        if !rasterize_fill_row(
+            y,
+            &prepared_edges,
+            fill_rule,
+            &mut scratch,
+            &mut row_coverage,
+        ) {
+            continue;
+        }
+        let dst_y = origin_y.saturating_add(y as i32);
+        for (x, &cov) in row_coverage.iter().enumerate() {
+            if cov <= 0.0 {
+                continue;
+            }
+            let value = (cov.clamp(0.0, 1.0) * 255.0).round() as u8;
+            if value > 0 {
+                result.set(origin_x.saturating_add(x as i32), dst_y, value);
+            }
+        }
+    }
+    result
 }
 
 pub fn rasterize_stroke_mask(
@@ -2218,28 +2392,54 @@ pub fn rasterize_stroke_mask(
         return Mask::new(width, height);
     }
     let subpaths = flatten_commands(commands, offset_x, offset_y);
-    let Some((origin_x, origin_y, mask_w, mask_h, hit_bits)) =
-        rasterize_styled_stroke_bits(&subpaths, style, Some((width, height)))
-    else {
+    let Some(sparse) = rasterize_styled_stroke_bits(&subpaths, style, Some((width, height))) else {
         return Mask::new(width, height);
     };
     let mut result = Mask::new(width, height);
     let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-    let stride = mask_w as usize;
-    for y in 0..mask_h as i32 {
-        let row_offset = y as usize * stride;
-        let dst_y = origin_y.saturating_add(y);
-        for x in 0..mask_w as i32 {
-            let bits = hit_bits[row_offset + x as usize];
-            if bits == 0 {
-                continue;
+    for &(tx, ty, ref tile_bits) in &sparse.tiles {
+        let tile_x = (tx as usize) << STROKE_TILE_SHIFT;
+        let tile_y = (ty as usize) << STROKE_TILE_SHIFT;
+        let max_ly = (sparse.height as usize - tile_y).min(STROKE_TILE_SIZE);
+        let max_lx = (sparse.width as usize - tile_x).min(STROKE_TILE_SIZE);
+        for ly in 0..max_ly {
+            let dst_y = sparse.origin_y.saturating_add((tile_y + ly) as i32);
+            let tile_row = ly << STROKE_TILE_SHIFT;
+            for lx in 0..max_lx {
+                let bits = tile_bits[tile_row | lx];
+                if bits == 0 {
+                    continue;
+                }
+                let value =
+                    ((bits.count_ones() as f32 * row_weight).clamp(0.0, 1.0) * 255.0).round() as u8;
+                if value > 0 {
+                    result.set(
+                        sparse.origin_x.saturating_add((tile_x + lx) as i32),
+                        dst_y,
+                        value,
+                    );
+                }
             }
-            let value =
-                ((bits.count_ones() as f32 * row_weight).clamp(0.0, 1.0) * 255.0).round() as u8;
-            result.set(origin_x.saturating_add(x), dst_y, value);
         }
     }
     result
+}
+
+#[inline]
+fn opaque_solid_rgba(paint: &Paint, options: DrawOptions<'_>) -> Option<[u8; 4]> {
+    match paint {
+        Paint::Solid(color)
+            if color.alpha == 255
+                && options.composite_op == CompositeOp::SourceOver
+                && options.blend_mode == BlendMode::Normal
+                && options.opacity.is_finite()
+                && options.opacity >= 1.0
+                && options.clip_mask.is_none() =>
+        {
+            Some([color.red, color.green, color.blue, 255])
+        }
+        _ => None,
+    }
 }
 
 pub fn fill_path(
@@ -2251,15 +2451,22 @@ pub fn fill_path(
     offset_y: f32,
     options: DrawOptions<'_>,
 ) {
+    if !offset_x.is_finite() || !offset_y.is_finite() {
+        return;
+    }
+    let screen_w = screen.width();
+    let screen_h = screen.height();
+    if screen_w == 0 || screen_h == 0 {
+        return;
+    }
     let subpaths = flatten_commands(commands, offset_x, offset_y);
-    let mask = rasterize_path_mask(
-        commands,
-        screen.width(),
-        screen.height(),
-        offset_x,
-        offset_y,
-        fill_rule,
-    );
+    let contours = subpaths_to_fill_contours(&subpaths);
+    let Some((origin_x, origin_y, mask_w, mask_h, prepared_edges)) =
+        prepare_fill_edges(&contours, Some((screen_w, screen_h)))
+    else {
+        return;
+    };
+
     let paint_bounds = subpath_bounds(&subpaths)
         .map(|bounds| {
             PaintBounds::new(
@@ -2270,7 +2477,55 @@ pub fn fill_path(
             )
         })
         .unwrap_or_else(|| PaintBounds::new(0.0, 0.0, 0.0, 0.0));
-    fill_mask_with_paint_bounds(screen, &mask, 0, 0, paint, paint_bounds, options);
+    let prepared = paint.prepare(paint_bounds);
+    let opaque_solid = opaque_solid_rgba(paint, options);
+    let mut row_coverage = vec![0.0_f32; mask_w as usize];
+    let mut scratch = FillRowScratch::default();
+
+    for y in 0..mask_h {
+        if !rasterize_fill_row(
+            y,
+            &prepared_edges,
+            fill_rule,
+            &mut scratch,
+            &mut row_coverage,
+        ) {
+            continue;
+        }
+        let screen_y = origin_y.saturating_add(y as i32);
+        if screen_y < 0 || screen_y >= screen_h as i32 {
+            continue;
+        }
+        let row_base = screen_y as usize * screen_w as usize;
+        for (x, &cov) in row_coverage.iter().enumerate() {
+            if cov <= 0.0 {
+                continue;
+            }
+            let quantized = (cov.clamp(0.0, 1.0) * 255.0).round() as u8;
+            if quantized == 0 {
+                continue;
+            }
+            let screen_x = origin_x.saturating_add(x as i32);
+            if screen_x < 0 || screen_x >= screen_w as i32 {
+                continue;
+            }
+            if quantized == 255 {
+                if let Some(rgba) = opaque_solid {
+                    let pos = (row_base + screen_x as usize) * 4;
+                    screen.buffer_mut()[pos..pos + 4].copy_from_slice(&rgba);
+                    continue;
+                }
+            }
+            blend_pixel(
+                screen,
+                screen_x,
+                screen_y,
+                prepared.sample(screen_x as f32 + 0.5, screen_y as f32 + 0.5),
+                quantized as f32 / 255.0,
+                options,
+            );
+        }
+    }
 }
 
 pub fn stroke_path(
@@ -2285,9 +2540,13 @@ pub fn stroke_path(
     if !offset_x.is_finite() || !offset_y.is_finite() {
         return;
     }
+    let screen_w = screen.width();
+    let screen_h = screen.height();
+    if screen_w == 0 || screen_h == 0 {
+        return;
+    }
     let subpaths = flatten_commands(commands, offset_x, offset_y);
-    let Some((origin_x, origin_y, mask_w, mask_h, hit_bits)) =
-        rasterize_styled_stroke_bits(&subpaths, style, Some((screen.width(), screen.height())))
+    let Some(sparse) = rasterize_styled_stroke_bits(&subpaths, style, Some((screen_w, screen_h)))
     else {
         return;
     };
@@ -2308,30 +2567,51 @@ pub fn stroke_path(
         })
         .unwrap_or_else(|| PaintBounds::new(0.0, 0.0, 0.0, 0.0));
     let prepared = paint.prepare(paint_bounds);
+    let opaque_solid = opaque_solid_rgba(paint, options);
     let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-    let stride = mask_w as usize;
-    for y in 0..mask_h as i32 {
-        let row_offset = y as usize * stride;
-        let screen_y = origin_y.saturating_add(y);
-        for x in 0..mask_w as i32 {
-            let bits = hit_bits[row_offset + x as usize];
-            if bits == 0 {
+
+    for &(tx, ty, ref tile_bits) in &sparse.tiles {
+        let tile_x = (tx as usize) << STROKE_TILE_SHIFT;
+        let tile_y = (ty as usize) << STROKE_TILE_SHIFT;
+        let max_ly = (sparse.height as usize - tile_y).min(STROKE_TILE_SIZE);
+        let max_lx = (sparse.width as usize - tile_x).min(STROKE_TILE_SIZE);
+        for ly in 0..max_ly {
+            let screen_y = sparse.origin_y.saturating_add((tile_y + ly) as i32);
+            if screen_y < 0 || screen_y >= screen_h as i32 {
                 continue;
             }
-            let quantized =
-                ((bits.count_ones() as f32 * row_weight).clamp(0.0, 1.0) * 255.0).round() as u8;
-            if quantized == 0 {
-                continue;
+            let row_base = screen_y as usize * screen_w as usize;
+            let tile_row = ly << STROKE_TILE_SHIFT;
+            for lx in 0..max_lx {
+                let bits = tile_bits[tile_row | lx];
+                if bits == 0 {
+                    continue;
+                }
+                let quantized =
+                    ((bits.count_ones() as f32 * row_weight).clamp(0.0, 1.0) * 255.0).round() as u8;
+                if quantized == 0 {
+                    continue;
+                }
+                let screen_x = sparse.origin_x.saturating_add((tile_x + lx) as i32);
+                if screen_x < 0 || screen_x >= screen_w as i32 {
+                    continue;
+                }
+                if quantized == 255 {
+                    if let Some(rgba) = opaque_solid {
+                        let pos = (row_base + screen_x as usize) * 4;
+                        screen.buffer_mut()[pos..pos + 4].copy_from_slice(&rgba);
+                        continue;
+                    }
+                }
+                blend_pixel(
+                    screen,
+                    screen_x,
+                    screen_y,
+                    prepared.sample(screen_x as f32 + 0.5, screen_y as f32 + 0.5),
+                    quantized as f32 / 255.0,
+                    options,
+                );
             }
-            let screen_x = origin_x.saturating_add(x);
-            blend_pixel(
-                screen,
-                screen_x,
-                screen_y,
-                prepared.sample(screen_x as f32 + 0.5, screen_y as f32 + 0.5),
-                quantized as f32 / 255.0,
-                options,
-            );
         }
     }
 }

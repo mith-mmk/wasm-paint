@@ -364,18 +364,33 @@ pub fn fill_mask_with_paint_bounds(
     paint_bounds: PaintBounds,
     options: DrawOptions<'_>,
 ) {
-    if mask.is_empty() {
+    if mask.is_empty() || screen.width() == 0 || screen.height() == 0 {
         return;
     }
+    let screen_w = screen.width().min(i32::MAX as u32) as i32;
+    let screen_h = screen.height().min(i32::MAX as u32) as i32;
+    let mask_w = mask.width.min(i32::MAX as u32) as i32;
+    let mask_h = mask.height.min(i32::MAX as u32) as i32;
+
+    let x_start = (-mask_x).max(0).min(mask_w);
+    let y_start = (-mask_y).max(0).min(mask_h);
+    let x_end = (screen_w.saturating_sub(mask_x)).max(0).min(mask_w);
+    let y_end = (screen_h.saturating_sub(mask_y)).max(0).min(mask_h);
+    if x_start >= x_end || y_start >= y_end {
+        return;
+    }
+
     let prepared = paint.prepare(paint_bounds);
-    for y in 0..mask.height as i32 {
-        for x in 0..mask.width as i32 {
-            let coverage = mask.get(x, y);
+    let mask_stride = mask.width as usize;
+    for y in y_start..y_end {
+        let row_offset = y as usize * mask_stride;
+        let screen_y = mask_y.saturating_add(y);
+        for x in x_start..x_end {
+            let coverage = mask.coverage[row_offset + x as usize];
             if coverage == 0 {
                 continue;
             }
             let screen_x = mask_x.saturating_add(x);
-            let screen_y = mask_y.saturating_add(y);
             blend_pixel(
                 screen,
                 screen_x,
