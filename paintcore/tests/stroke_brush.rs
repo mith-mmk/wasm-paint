@@ -693,3 +693,158 @@ fn large_diagonal_stroke_path_renders_along_diagonal() {
         Some(Color::rgba(0, 0, 0, 0))
     );
 }
+
+#[test]
+fn large_panel_fill_path_is_accurate_for_even_odd_and_nonzero() {
+    let outer = [
+        Command::MoveTo(9.0, 23.0),
+        Command::Line(871.0, 23.0),
+        Command::Line(871.0, 576.0),
+        Command::Line(9.0, 576.0),
+        Command::Close,
+    ];
+    let with_hole = [
+        Command::MoveTo(9.0, 23.0),
+        Command::Line(871.0, 23.0),
+        Command::Line(871.0, 576.0),
+        Command::Line(9.0, 576.0),
+        Command::Close,
+        Command::MoveTo(200.0, 150.0),
+        Command::Line(600.0, 150.0),
+        Command::Line(600.0, 400.0),
+        Command::Line(200.0, 400.0),
+        Command::Close,
+    ];
+
+    let mut solid_layer = Layer::new("panel-solid".to_string(), 880, 600);
+    fill_path(
+        &mut solid_layer,
+        &outer,
+        &Paint::solid(Color::rgb(36, 40, 48)),
+        FillRule::NonZero,
+        0.0,
+        0.0,
+        DrawOptions::default(),
+    );
+    assert_eq!(
+        Painter::new(&mut solid_layer).pick(440, 300),
+        Some(Color::rgb(36, 40, 48))
+    );
+    assert_eq!(
+        Painter::new(&mut solid_layer).pick(9, 23),
+        Some(Color::rgb(36, 40, 48))
+    );
+    assert_eq!(
+        Painter::new(&mut solid_layer).pick(870, 575),
+        Some(Color::rgb(36, 40, 48))
+    );
+    assert_eq!(
+        Painter::new(&mut solid_layer).pick(8, 23),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+    assert_eq!(
+        Painter::new(&mut solid_layer).pick(871, 576),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+
+    let mut even_odd_layer = Layer::new("panel-evenodd".to_string(), 880, 600);
+    fill_path(
+        &mut even_odd_layer,
+        &with_hole,
+        &Paint::solid(Color::rgba(42, 128, 220, 180)),
+        FillRule::EvenOdd,
+        0.0,
+        0.0,
+        DrawOptions::default(),
+    );
+    assert_eq!(
+        Painter::new(&mut even_odd_layer).pick(100, 100),
+        Some(Color::rgba(42, 128, 220, 180))
+    );
+    assert_eq!(
+        Painter::new(&mut even_odd_layer).pick(400, 275),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+
+    let mut nonzero_layer = Layer::new("panel-nonzero".to_string(), 880, 600);
+    fill_path(
+        &mut nonzero_layer,
+        &with_hole,
+        &Paint::solid(Color::rgba(42, 128, 220, 180)),
+        FillRule::NonZero,
+        0.0,
+        0.0,
+        DrawOptions::default(),
+    );
+    assert_eq!(
+        Painter::new(&mut nonzero_layer).pick(400, 275),
+        Some(Color::rgba(42, 128, 220, 180))
+    );
+}
+
+#[test]
+fn slanted_and_concave_fill_path_antialiases_edges() {
+    let mut layer = Layer::new("slanted".to_string(), 64, 64);
+    let commands = [
+        Command::MoveTo(8.0, 8.0),
+        Command::Line(56.0, 20.0),
+        Command::Line(36.0, 32.0),
+        Command::Line(56.0, 56.0),
+        Command::Line(8.0, 56.0),
+        Command::Close,
+    ];
+    fill_path(
+        &mut layer,
+        &commands,
+        &Paint::solid(Color::rgb(200, 90, 40)),
+        FillRule::NonZero,
+        0.0,
+        0.0,
+        DrawOptions::default(),
+    );
+    assert_eq!(
+        Painter::new(&mut layer).pick(16, 48),
+        Some(Color::rgb(200, 90, 40))
+    );
+    assert_eq!(
+        Painter::new(&mut layer).pick(52, 32),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+    // Slanted top edge has partial anti-aliased alpha
+    let edge_alpha = Painter::new(&mut layer).pick(24, 12).unwrap().alpha;
+    assert!(edge_alpha > 0 && edge_alpha < 255);
+}
+
+#[test]
+fn large_hollow_frame_stroke_path_renders_border_without_touching_interior() {
+    let mut layer = Layer::new("hollow-2048".to_string(), 2048, 2048);
+    let commands = [
+        Command::MoveTo(16.0, 16.0),
+        Command::Line(2032.0, 16.0),
+        Command::Line(2032.0, 2032.0),
+        Command::Line(16.0, 2032.0),
+        Command::Close,
+    ];
+    let style = StrokeStyle {
+        width: 2.0,
+        join: StrokeJoin::Miter,
+        ..StrokeStyle::default()
+    };
+    stroke_path(
+        &mut layer,
+        &commands,
+        &Paint::solid(Color::rgb(140, 180, 240)),
+        &style,
+        0.0,
+        0.0,
+        DrawOptions::default(),
+    );
+    assert_eq!(
+        Painter::new(&mut layer).pick(1024, 16),
+        Some(Color::rgb(140, 180, 240))
+    );
+    assert_eq!(
+        Painter::new(&mut layer).pick(1024, 1024),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+}
