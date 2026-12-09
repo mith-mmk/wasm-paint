@@ -615,3 +615,81 @@ fn smudge_and_wet_mix_modes_blend_canvas_colors() {
     let mixed = Painter::new(&mut wet_layer).pick(8, 8).unwrap();
     assert!(mixed.red > 50 && mixed.green > 50 && mixed.blue > 50);
 }
+
+#[test]
+fn large_rectangle_stroke_path_is_fast_and_accurate() {
+    let mut layer = Layer::new("large-rect".to_string(), 1024, 1024);
+    let commands = [
+        Command::MoveTo(16.0, 16.0),
+        Command::Line(1008.0, 16.0),
+        Command::Line(1008.0, 1008.0),
+        Command::Line(16.0, 1008.0),
+        Command::Close,
+    ];
+    let style = StrokeStyle {
+        width: 4.0,
+        join: StrokeJoin::Miter,
+        ..StrokeStyle::default()
+    };
+
+    let started = std::time::Instant::now();
+    stroke_path(
+        &mut layer,
+        &commands,
+        &Paint::solid(Color::rgb(255, 64, 32)),
+        &style,
+        0.0,
+        0.0,
+        DrawOptions::default(),
+    );
+    let elapsed = started.elapsed();
+
+    assert!(
+        elapsed < std::time::Duration::from_millis(1000),
+        "large rectangle stroke_path took too long: {elapsed:?}"
+    );
+    // Perimeter & miter corners are drawn
+    let top_edge = Painter::new(&mut layer).pick(512, 16).unwrap();
+    let corner = Painter::new(&mut layer).pick(15, 15).unwrap();
+    assert_eq!(top_edge, Color::rgb(255, 64, 32));
+    assert_eq!(corner, Color::rgb(255, 64, 32));
+    // Interior and outside remain transparent
+    assert_eq!(
+        Painter::new(&mut layer).pick(512, 512),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+    assert_eq!(
+        Painter::new(&mut layer).pick(2, 2),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+}
+
+#[test]
+fn large_diagonal_stroke_path_renders_along_diagonal() {
+    let mut layer = Layer::new("large-diag".to_string(), 1024, 1024);
+    let commands = [Command::MoveTo(8.0, 8.0), Command::Line(1016.0, 1016.0)];
+    let style = StrokeStyle {
+        width: 4.0,
+        cap: StrokeCap::Round,
+        ..StrokeStyle::default()
+    };
+
+    stroke_path(
+        &mut layer,
+        &commands,
+        &Paint::solid(Color::rgb(0, 180, 255)),
+        &style,
+        0.0,
+        0.0,
+        DrawOptions::default(),
+    );
+
+    assert_eq!(
+        Painter::new(&mut layer).pick(512, 512),
+        Some(Color::rgb(0, 180, 255))
+    );
+    assert_eq!(
+        Painter::new(&mut layer).pick(512, 100),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+}

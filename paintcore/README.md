@@ -11,7 +11,7 @@ depend on a GPU backend or an external rasterizer. The existing `u32`, `Pen`, `C
 
 ```toml
 [dependencies]
-paintcore = "0.1.0"
+paintcore = "0.1.1"
 ```
 
 Version 0.1.0 uses WML2 0.1.0 and optional fontcore 0.1.0. Callers sharing

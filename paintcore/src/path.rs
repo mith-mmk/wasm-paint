@@ -5,6 +5,7 @@ type Error = Box<dyn std::error::Error>;
 
 use crate::{
     affine::InterpolationAlgorithm,
+    composite::blend_pixel,
     draw::draw_over_screen_with_alpha,
     error::Error as PaintError,
     image,
@@ -1426,10 +1427,118 @@ fn rasterize_fill_coverage(
     })
 }
 
+#[inline]
+fn dist_sq(a: (f32, f32), b: (f32, f32)) -> f32 {
+    let dx = a.0 - b.0;
+    let dy = a.1 - b.1;
+    dx * dx + dy * dy
+}
+
+fn clamp_local_range(
+    min_world: f32,
+    max_world: f32,
+    origin: i32,
+    limit: u32,
+) -> Option<(i32, i32)> {
+    if !min_world.is_finite() || !max_world.is_finite() || limit == 0 {
+        return None;
+    }
+    let max_local = limit.saturating_sub(1).min(i32::MAX as u32) as i32;
+    let start_world = origin as f32;
+    let end_world = (origin + max_local) as f32 + 1.0;
+    if max_world < start_world || min_world > end_world {
+        return None;
+    }
+    let lo = (min_world
+        .floor()
+        .clamp(start_world, (origin + max_local) as f32) as i32)
+        - origin;
+    let hi = (max_world
+        .ceil()
+        .clamp(start_world, (origin + max_local) as f32) as i32)
+        - origin;
+    (lo <= hi).then_some((lo, hi))
+}
+
+#[inline]
+fn rasterize_segment_bits(
+    hit_bits: &mut [u32],
+    origin_x: i32,
+    origin_y: i32,
+    width: u32,
+    height: u32,
+    start: (f32, f32),
+    dx: f32,
+    dy: f32,
+    min_t: f32,
+    max_t: f32,
+    radius: f32,
+    mut covers: impl FnMut((f32, f32)) -> bool,
+) {
+    let seg_y0 = start.1 + min_t * dy;
+    let seg_y1 = start.1 + max_t * dy;
+    let pad = radius + 1.0;
+    let Some((y_start, y_end)) = clamp_local_range(
+        seg_y0.min(seg_y1) - pad,
+        seg_y0.max(seg_y1) + pad,
+        origin_y,
+        height,
+    ) else {
+        return;
+    };
+    let row_stride = width as usize;
+    let near_horizontal = dy.abs() <= 1.0e-4;
+    let inv_dy = if near_horizontal { 0.0 } else { 1.0 / dy };
+    let full_x0 = start.0 + min_t * dx;
+    let full_x1 = start.0 + max_t * dx;
+    let full_min_x = full_x0.min(full_x1) - pad;
+    let full_max_x = full_x0.max(full_x1) + pad;
+
+    for y in y_start..=y_end {
+        let world_y = origin_y as f32 + y as f32;
+        let (min_x, max_x) = if near_horizontal {
+            (full_min_x, full_max_x)
+        } else {
+            let t_a = (world_y - pad - start.1) * inv_dy;
+            let t_b = (world_y + 1.0 + pad - start.1) * inv_dy;
+            let t_lo = t_a.min(t_b).clamp(min_t, max_t);
+            let t_hi = t_a.max(t_b).clamp(min_t, max_t);
+            let x0 = start.0 + t_lo * dx;
+            let x1 = start.0 + t_hi * dx;
+            (x0.min(x1) - pad, x0.max(x1) + pad)
+        };
+        let Some((x_start, x_end)) = clamp_local_range(min_x, max_x, origin_x, width) else {
+            continue;
+        };
+        let row_offset = y as usize * row_stride;
+        for x in x_start..=x_end {
+            let idx = row_offset + x as usize;
+            let mut bits = hit_bits[idx];
+            if bits == u32::MAX {
+                continue;
+            }
+            let sample_x = origin_x as f32 + x as f32 + 0.5;
+            for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
+                let bit = 1u32 << subpixel_index;
+                if (bits & bit) != 0 {
+                    continue;
+                }
+                let sample_y =
+                    world_y + (subpixel_index as f32 + 0.5) / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+                if covers((sample_x, sample_y)) {
+                    bits |= bit;
+                }
+            }
+            hit_bits[idx] = bits;
+        }
+    }
+}
+
 fn rasterize_stroke_coverage(
     subpaths: &[FlattenedSubpath],
     stroke_width: f32,
 ) -> Option<CoverageMask> {
+    const { assert!(GLYPH_AA_SUBPIXEL_ROW_COUNT == 32) };
     let radius = (stroke_width.max(0.0) * 0.5).max(0.5);
     let radius_sq = radius * radius;
     let mut bounds = subpath_bounds(subpaths)?;
@@ -1443,32 +1552,40 @@ fn rasterize_stroke_coverage(
         return None;
     }
 
-    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-    let mut coverage = vec![0.0_f32; width as usize * height as usize];
-
-    for y in 0..height as i32 {
-        let row_offset = y as usize * width as usize;
-        for x in 0..width as i32 {
-            let sample_x = origin_x as f32 + x as f32 + 0.5;
-            let mut pixel_coverage = 0.0;
-
-            for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
-                let sample_y = origin_y as f32
-                    + y as f32
-                    + (subpixel_index as f32 + 0.5) / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-
-                let covered = segments.iter().any(|(start, end)| {
-                    point_segment_distance_sq((sample_x, sample_y), *start, *end) <= radius_sq
-                });
-
-                if covered {
-                    pixel_coverage += row_weight;
+    let mut hit_bits = vec![0u32; width as usize * height as usize];
+    for (start, end) in segments {
+        let dx = end.0 - start.0;
+        let dy = end.1 - start.1;
+        let length_sq = dx * dx + dy * dy;
+        rasterize_segment_bits(
+            &mut hit_bits,
+            origin_x,
+            origin_y,
+            width,
+            height,
+            start,
+            dx,
+            dy,
+            0.0,
+            1.0,
+            radius,
+            |sample| {
+                if length_sq <= f32::EPSILON {
+                    dist_sq(sample, start) <= radius_sq
+                } else {
+                    let t = (((sample.0 - start.0) * dx + (sample.1 - start.1) * dy) / length_sq)
+                        .clamp(0.0, 1.0);
+                    dist_sq(sample, (start.0 + t * dx, start.1 + t * dy)) <= radius_sq
                 }
-            }
-
-            coverage[row_offset + x as usize] = pixel_coverage;
-        }
+            },
+        );
     }
+
+    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+    let coverage = hit_bits
+        .into_iter()
+        .map(|bits| bits.count_ones() as f32 * row_weight)
+        .collect();
 
     Some(CoverageMask {
         origin_x,
@@ -1710,11 +1827,245 @@ fn join_covers(
         || triangle_contains(point, vertex, miter, offset_out)
 }
 
-fn rasterize_styled_stroke_coverage(
+struct PreparedStrokeSegment {
+    start: (f32, f32),
+    end: (f32, f32),
+    dx: f32,
+    dy: f32,
+    inv_length_sq: f32,
+    min_t: f32,
+    max_t: f32,
+    radius_sq: f32,
+    start_cap: bool,
+    end_cap: bool,
+    cap: StrokeCap,
+}
+
+impl PreparedStrokeSegment {
+    fn new(segment: StyledStrokeSegment, radius: f32, cap: StrokeCap) -> Option<Self> {
+        let dx = segment.end.0 - segment.start.0;
+        let dy = segment.end.1 - segment.start.1;
+        let length_sq = dx * dx + dy * dy;
+        if length_sq <= f32::EPSILON {
+            return None;
+        }
+        let extension = radius / length_sq.sqrt();
+        let min_t = if segment.start_cap && cap == StrokeCap::Square {
+            -extension
+        } else {
+            0.0
+        };
+        let max_t = if segment.end_cap && cap == StrokeCap::Square {
+            1.0 + extension
+        } else {
+            1.0
+        };
+        Some(Self {
+            start: segment.start,
+            end: segment.end,
+            dx,
+            dy,
+            inv_length_sq: 1.0 / length_sq,
+            min_t,
+            max_t,
+            radius_sq: radius * radius,
+            start_cap: segment.start_cap,
+            end_cap: segment.end_cap,
+            cap,
+        })
+    }
+
+    #[inline]
+    fn covers(&self, point: (f32, f32)) -> bool {
+        let t = ((point.0 - self.start.0) * self.dx + (point.1 - self.start.1) * self.dy)
+            * self.inv_length_sq;
+        if t < self.min_t {
+            return self.start_cap
+                && self.cap == StrokeCap::Round
+                && dist_sq(point, self.start) <= self.radius_sq;
+        }
+        if t > self.max_t {
+            return self.end_cap
+                && self.cap == StrokeCap::Round
+                && dist_sq(point, self.end) <= self.radius_sq;
+        }
+        let projected = (self.start.0 + t * self.dx, self.start.1 + t * self.dy);
+        dist_sq(point, projected) <= self.radius_sq
+    }
+}
+
+enum PreparedStrokeJoin {
+    Round {
+        vertex: (f32, f32),
+        radius_sq: f32,
+        bounds: GlyphBounds,
+    },
+    OneTriangle {
+        a: (f32, f32),
+        b: (f32, f32),
+        c: (f32, f32),
+        bounds: GlyphBounds,
+    },
+    TwoTriangles {
+        a: (f32, f32),
+        b: (f32, f32),
+        c: (f32, f32),
+        d: (f32, f32),
+        e: (f32, f32),
+        f: (f32, f32),
+        bounds: GlyphBounds,
+    },
+}
+
+fn points_bounds(points: &[(f32, f32)]) -> GlyphBounds {
+    let mut bounds = GlyphBounds {
+        min_x: f32::INFINITY,
+        min_y: f32::INFINITY,
+        max_x: f32::NEG_INFINITY,
+        max_y: f32::NEG_INFINITY,
+    };
+    for &(x, y) in points {
+        bounds.min_x = bounds.min_x.min(x);
+        bounds.min_y = bounds.min_y.min(y);
+        bounds.max_x = bounds.max_x.max(x);
+        bounds.max_y = bounds.max_y.max(y);
+    }
+    bounds.min_x -= 1.0;
+    bounds.min_y -= 1.0;
+    bounds.max_x += 1.0;
+    bounds.max_y += 1.0;
+    bounds
+}
+
+impl PreparedStrokeJoin {
+    fn new(
+        previous: (f32, f32),
+        vertex: (f32, f32),
+        next: (f32, f32),
+        radius: f32,
+        style: &StrokeStyle,
+    ) -> Option<Self> {
+        if style.join == StrokeJoin::Round {
+            return Some(Self::Round {
+                vertex,
+                radius_sq: radius * radius,
+                bounds: GlyphBounds {
+                    min_x: vertex.0 - radius - 1.0,
+                    min_y: vertex.1 - radius - 1.0,
+                    max_x: vertex.0 + radius + 1.0,
+                    max_y: vertex.1 + radius + 1.0,
+                },
+            });
+        }
+        let incoming_length = (vertex.0 - previous.0).hypot(vertex.1 - previous.1);
+        let outgoing_length = (next.0 - vertex.0).hypot(next.1 - vertex.1);
+        if incoming_length <= f32::EPSILON || outgoing_length <= f32::EPSILON {
+            return None;
+        }
+        let incoming = (
+            (vertex.0 - previous.0) / incoming_length,
+            (vertex.1 - previous.1) / incoming_length,
+        );
+        let outgoing = (
+            (next.0 - vertex.0) / outgoing_length,
+            (next.1 - vertex.1) / outgoing_length,
+        );
+        let turn = incoming.0 * outgoing.1 - incoming.1 * outgoing.0;
+        if turn.abs() <= 1.0e-5 {
+            return None;
+        }
+        let side = if turn > 0.0 { -1.0 } else { 1.0 };
+        let normal_in = (-incoming.1 * side, incoming.0 * side);
+        let normal_out = (-outgoing.1 * side, outgoing.0 * side);
+        let offset_in = (
+            vertex.0 + normal_in.0 * radius,
+            vertex.1 + normal_in.1 * radius,
+        );
+        let offset_out = (
+            vertex.0 + normal_out.0 * radius,
+            vertex.1 + normal_out.1 * radius,
+        );
+        if style.join == StrokeJoin::Bevel {
+            return Some(Self::OneTriangle {
+                a: vertex,
+                b: offset_in,
+                c: offset_out,
+                bounds: points_bounds(&[vertex, offset_in, offset_out]),
+            });
+        }
+        let sum = (normal_in.0 + normal_out.0, normal_in.1 + normal_out.1);
+        let sum_length = sum.0.hypot(sum.1);
+        if sum_length <= f32::EPSILON {
+            return Some(Self::OneTriangle {
+                a: vertex,
+                b: offset_in,
+                c: offset_out,
+                bounds: points_bounds(&[vertex, offset_in, offset_out]),
+            });
+        }
+        let miter_direction = (sum.0 / sum_length, sum.1 / sum_length);
+        let denominator = miter_direction.0 * normal_in.0 + miter_direction.1 * normal_in.1;
+        if denominator.abs() <= f32::EPSILON {
+            return Some(Self::OneTriangle {
+                a: vertex,
+                b: offset_in,
+                c: offset_out,
+                bounds: points_bounds(&[vertex, offset_in, offset_out]),
+            });
+        }
+        let miter_length = (radius / denominator.abs()).abs();
+        if miter_length > radius * style.miter_limit.max(1.0) {
+            return Some(Self::OneTriangle {
+                a: vertex,
+                b: offset_in,
+                c: offset_out,
+                bounds: points_bounds(&[vertex, offset_in, offset_out]),
+            });
+        }
+        let miter = (
+            vertex.0 + miter_direction.0 * miter_length,
+            vertex.1 + miter_direction.1 * miter_length,
+        );
+        Some(Self::TwoTriangles {
+            a: vertex,
+            b: offset_in,
+            c: miter,
+            d: vertex,
+            e: miter,
+            f: offset_out,
+            bounds: points_bounds(&[vertex, offset_in, miter, offset_out]),
+        })
+    }
+
+    #[inline]
+    fn bounds(&self) -> &GlyphBounds {
+        match self {
+            Self::Round { bounds, .. }
+            | Self::OneTriangle { bounds, .. }
+            | Self::TwoTriangles { bounds, .. } => bounds,
+        }
+    }
+
+    #[inline]
+    fn covers(&self, point: (f32, f32)) -> bool {
+        match *self {
+            Self::Round {
+                vertex, radius_sq, ..
+            } => dist_sq(point, vertex) <= radius_sq,
+            Self::OneTriangle { a, b, c, .. } => triangle_contains(point, a, b, c),
+            Self::TwoTriangles {
+                a, b, c, d, e, f, ..
+            } => triangle_contains(point, a, b, c) || triangle_contains(point, d, e, f),
+        }
+    }
+}
+
+fn rasterize_styled_stroke_bits(
     subpaths: &[FlattenedSubpath],
     style: &StrokeStyle,
     target_size: Option<(u32, u32)>,
-) -> Option<CoverageMask> {
+) -> Option<(i32, i32, u32, u32, Vec<u32>)> {
+    const { assert!(GLYPH_AA_SUBPIXEL_ROW_COUNT == 32) };
     if !style.width.is_finite() || style.width <= 0.0 {
         return None;
     }
@@ -1735,31 +2086,81 @@ fn rasterize_styled_stroke_coverage(
     if segments.is_empty() {
         return None;
     }
-    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-    let mut coverage = vec![0.0_f32; width as usize * height as usize];
-    for y in 0..height as i32 {
-        let row_offset = y as usize * width as usize;
-        for x in 0..width as i32 {
-            let sample_x = origin_x as f32 + x as f32 + 0.5;
-            let mut pixel_coverage = 0.0;
-            for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
-                let sample_y = origin_y as f32
-                    + y as f32
-                    + (subpixel_index as f32 + 0.5) / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
-                let sample = (sample_x, sample_y);
-                let segment_hit = segments
-                    .iter()
-                    .any(|segment| styled_segment_covers(sample, *segment, radius, style.cap));
-                let join_hit = joins.iter().any(|&(previous, vertex, next)| {
-                    join_covers(sample, previous, vertex, next, radius, style)
-                });
-                if segment_hit || join_hit {
-                    pixel_coverage += row_weight;
+
+    let mut hit_bits = vec![0u32; width as usize * height as usize];
+    for segment in segments {
+        let Some(prepared) = PreparedStrokeSegment::new(segment, radius, style.cap) else {
+            continue;
+        };
+        rasterize_segment_bits(
+            &mut hit_bits,
+            origin_x,
+            origin_y,
+            width,
+            height,
+            prepared.start,
+            prepared.dx,
+            prepared.dy,
+            prepared.min_t,
+            prepared.max_t,
+            radius,
+            |sample| prepared.covers(sample),
+        );
+    }
+
+    let row_stride = width as usize;
+    for (previous, vertex, next) in joins {
+        let Some(join) = PreparedStrokeJoin::new(previous, vertex, next, radius, style) else {
+            continue;
+        };
+        let b = join.bounds();
+        let Some((y_start, y_end)) = clamp_local_range(b.min_y, b.max_y, origin_y, height) else {
+            continue;
+        };
+        let Some((x_start, x_end)) = clamp_local_range(b.min_x, b.max_x, origin_x, width) else {
+            continue;
+        };
+        for y in y_start..=y_end {
+            let world_y = origin_y as f32 + y as f32;
+            let row_offset = y as usize * row_stride;
+            for x in x_start..=x_end {
+                let idx = row_offset + x as usize;
+                let mut bits = hit_bits[idx];
+                if bits == u32::MAX {
+                    continue;
                 }
+                let sample_x = origin_x as f32 + x as f32 + 0.5;
+                for subpixel_index in 0..GLYPH_AA_SUBPIXEL_ROW_COUNT {
+                    let bit = 1u32 << subpixel_index;
+                    if (bits & bit) != 0 {
+                        continue;
+                    }
+                    let sample_y = world_y
+                        + (subpixel_index as f32 + 0.5) / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+                    if join.covers((sample_x, sample_y)) {
+                        bits |= bit;
+                    }
+                }
+                hit_bits[idx] = bits;
             }
-            coverage[row_offset + x as usize] = pixel_coverage;
         }
     }
+
+    Some((origin_x, origin_y, width, height, hit_bits))
+}
+
+fn rasterize_styled_stroke_coverage(
+    subpaths: &[FlattenedSubpath],
+    style: &StrokeStyle,
+    target_size: Option<(u32, u32)>,
+) -> Option<CoverageMask> {
+    let (origin_x, origin_y, width, height, hit_bits) =
+        rasterize_styled_stroke_bits(subpaths, style, target_size)?;
+    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+    let coverage = hit_bits
+        .into_iter()
+        .map(|bits| bits.count_ones() as f32 * row_weight)
+        .collect();
     Some(CoverageMask {
         origin_x,
         origin_y,
@@ -1817,9 +2218,28 @@ pub fn rasterize_stroke_mask(
         return Mask::new(width, height);
     }
     let subpaths = flatten_commands(commands, offset_x, offset_y);
-    rasterize_styled_stroke_coverage(&subpaths, style, Some((width, height)))
-        .map(|mask| coverage_mask_to_surface(mask, width, height))
-        .unwrap_or_else(|| Mask::new(width, height))
+    let Some((origin_x, origin_y, mask_w, mask_h, hit_bits)) =
+        rasterize_styled_stroke_bits(&subpaths, style, Some((width, height)))
+    else {
+        return Mask::new(width, height);
+    };
+    let mut result = Mask::new(width, height);
+    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+    let stride = mask_w as usize;
+    for y in 0..mask_h as i32 {
+        let row_offset = y as usize * stride;
+        let dst_y = origin_y.saturating_add(y);
+        for x in 0..mask_w as i32 {
+            let bits = hit_bits[row_offset + x as usize];
+            if bits == 0 {
+                continue;
+            }
+            let value =
+                ((bits.count_ones() as f32 * row_weight).clamp(0.0, 1.0) * 255.0).round() as u8;
+            result.set(origin_x.saturating_add(x), dst_y, value);
+        }
+    }
+    result
 }
 
 pub fn fill_path(
@@ -1862,15 +2282,15 @@ pub fn stroke_path(
     offset_y: f32,
     options: DrawOptions<'_>,
 ) {
+    if !offset_x.is_finite() || !offset_y.is_finite() {
+        return;
+    }
     let subpaths = flatten_commands(commands, offset_x, offset_y);
-    let mask = rasterize_stroke_mask(
-        commands,
-        screen.width(),
-        screen.height(),
-        offset_x,
-        offset_y,
-        style,
-    );
+    let Some((origin_x, origin_y, mask_w, mask_h, hit_bits)) =
+        rasterize_styled_stroke_bits(&subpaths, style, Some((screen.width(), screen.height())))
+    else {
+        return;
+    };
     let miter_limit = if style.miter_limit.is_finite() {
         style.miter_limit.clamp(1.0, 1_000.0)
     } else {
@@ -1887,7 +2307,33 @@ pub fn stroke_path(
             )
         })
         .unwrap_or_else(|| PaintBounds::new(0.0, 0.0, 0.0, 0.0));
-    fill_mask_with_paint_bounds(screen, &mask, 0, 0, paint, paint_bounds, options);
+    let prepared = paint.prepare(paint_bounds);
+    let row_weight = 1.0 / GLYPH_AA_SUBPIXEL_ROW_COUNT as f32;
+    let stride = mask_w as usize;
+    for y in 0..mask_h as i32 {
+        let row_offset = y as usize * stride;
+        let screen_y = origin_y.saturating_add(y);
+        for x in 0..mask_w as i32 {
+            let bits = hit_bits[row_offset + x as usize];
+            if bits == 0 {
+                continue;
+            }
+            let quantized =
+                ((bits.count_ones() as f32 * row_weight).clamp(0.0, 1.0) * 255.0).round() as u8;
+            if quantized == 0 {
+                continue;
+            }
+            let screen_x = origin_x.saturating_add(x);
+            blend_pixel(
+                screen,
+                screen_x,
+                screen_y,
+                prepared.sample(screen_x as f32 + 0.5, screen_y as f32 + 0.5),
+                quantized as f32 / 255.0,
+                options,
+            );
+        }
+    }
 }
 
 fn paint_coverage_mask(

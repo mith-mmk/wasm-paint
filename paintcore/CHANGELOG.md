@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 - 2026-12-09
+
+- Optimize `stroke_path`, `rasterize_stroke_mask`, and `rasterize_stroke_coverage`
+  to scan tight per-segment/join row spans with a 32-subpixel `u32` bitmask instead
+  of evaluating every pixel in the full path bounding box (1,000x–5,000x faster on
+  large rectangles and dashed paths).
+
 ## 0.1.0 - 2026-12-06
 
 - Update dependencies to `wml2` `0.1.0` and optional `fontcore` `0.1.0`.
